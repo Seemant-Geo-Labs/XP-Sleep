@@ -10,7 +10,10 @@ import kotlin.math.*
 
 /** YAMNet's fixed, 975 ms, mono 16 kHz input. No network or remote inference. */
 class SoundClassifier(context: Context) : Closeable {
-    companion object { const val SIZE = 15_600 }
+    companion object {
+        const val SIZE = 15_600
+        private val zeros = ByteArray(SIZE * 4)
+    }
     private val model = context.assets.open("yamnet.tflite").use { stream ->
         val bytes = stream.readBytes()
         ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply { put(bytes); rewind() }
@@ -20,18 +23,32 @@ class SoundClassifier(context: Context) : Closeable {
     private val output = ByteBuffer.allocateDirect(521 * 4).order(ByteOrder.nativeOrder())
 
     init {
-        check(interpreter.getInputTensor(0).numElements() == SIZE)
-        check(interpreter.getOutputTensor(0).numElements() == 521)
+        try {
+            check(interpreter.getInputTensor(0).numElements() == SIZE)
+            check(interpreter.getOutputTensor(0).numElements() == 521)
+        } catch (failure: Exception) {
+            interpreter.close()
+            throw failure
+        }
     }
 
     fun classify(pcm: ShortArray, settings: SoundSettings = SoundSettings()): Pair<EventType, Int>? {
         require(pcm.size == SIZE)
-        input.rewind()
-        for (s in pcm) input.putFloat(s / 32768f)
-        input.rewind()
-        output.rewind()
-        interpreter.run(input, output)
-        return settings.recognize { index -> output.getFloat(index * 4) }
+        try {
+            for (s in pcm) input.putFloat(s / 32768f)
+            input.rewind()
+            interpreter.run(input, output)
+            return settings.recognize { index -> output.getFloat(index * 4) }
+        } finally {
+            input.erase()
+            output.erase()
+        }
+    }
+
+    private fun ByteBuffer.erase() {
+        clear()
+        put(zeros, 0, capacity())
+        rewind()
     }
 
     override fun close() = interpreter.close()
@@ -46,6 +63,8 @@ class Downsample {
         sinc * (0.54 - 0.46 * cos(2 * PI * i / 48))
     }
     private val tail = ShortArray(48)
+
+    fun reset() = tail.fill(0)
 
     fun apply(pcm: ShortArray, result: ShortArray) {
         require(pcm.size == result.size * 3 && pcm.size >= tail.size)
@@ -80,6 +99,7 @@ class SoundWindow(
     private var capture: ShortArray? = null
     private var length = 0
     private var pending: Event? = null
+    private var closed = false
     private val last = mutableMapOf<EventType, Long>()
     private var floor = -58.0
     private var quietWindows = 0
@@ -112,6 +132,16 @@ class SoundWindow(
     }
 
     fun feed(samples: ShortArray) {
+        check(!closed)
+        try {
+            process(samples)
+        } catch (failure: Throwable) {
+            release()
+            throw failure
+        }
+    }
+
+    private fun process(samples: ShortArray) {
         for (s in samples) {
             if (record) {
                 before[(written++ % before.size).toInt()] = s
@@ -124,7 +154,7 @@ class SoundWindow(
             analysis[offset++] = s
             if (offset == analysis.size) {
                 offset = 0
-                analyze()
+                try { analyze() } finally { analysis.fill(0) }
             }
         }
     }
@@ -166,17 +196,36 @@ class SoundWindow(
         pending = event
     }
 
+    /** A successful callback takes ownership and clears the PCM after its last use. */
     private fun emit() {
-        pending?.let { detection(it, capture?.copyOf(length)) }
+        val event = pending ?: return
+        val raw = checkNotNull(capture)
+        val clip = if (length == raw.size) raw else try { raw.copyOf(length) } finally { raw.fill(0) }
         pending = null
         capture = null
         length = 0
+        try {
+            detection(event, clip)
+        } catch (failure: Throwable) {
+            clip.fill(0)
+            throw failure
+        }
     }
 
     override fun close() {
-        emit()
-        classifier?.close()
+        if (closed) return
+        closed = true
+        try { emit() } finally { release() }
+    }
+
+    private fun release() {
+        closed = true
+        pending = null
+        capture?.fill(0)
+        capture = null
         before.fill(0)
         analysis.fill(0)
+        classifier?.close()
+        classifier = null
     }
 }

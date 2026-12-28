@@ -8,7 +8,9 @@ import com.seemantgeolabs.xpsleep.platform.timebase
 import com.seemantgeolabs.xpsleep.sensors.*
 import com.seemantgeolabs.xpsleep.tracking.Tracker
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
@@ -171,9 +173,10 @@ class TrackerSensorTest : TrackingFixture() {
             assertEquals(listOf(EventType.START, EventType.SNORE, EventType.SNORE, EventType.NUDGE),
                 checkpoint.events.map { it.type })
             val clip = requireNotNull(checkpoint.events[1].clip)
-            val saved = Wav.read(store.clip(clip))
-            assertEquals(3244, saved.size)
-            assertEquals(700, (saved[44].toInt() and 255) + saved[45] * 256)
+            Wav.read(store.clip(clip)) { saved ->
+                assertEquals(3244, saved.size)
+                assertEquals(700, (saved[44].toInt() and 255) + saved[45] * 256)
+            }
             assertTrue(pcm.all { it.toInt() == 0 })
             assertEquals(95, checkpoint.events[1].confidence)
             assertEquals(1, engine.tick(engine.time()).clipCount)
@@ -239,6 +242,29 @@ class TrackerSensorTest : TrackingFixture() {
             yield()
             assertEquals(1, engine.tick(engine.time()).clipCount)
             assertEquals(1, (files - before).size)
+            assertNull(engine.finish(true, engine.time()))
+            assertEquals(before, files)
+        }
+    }
+
+    @Test fun shuttingDownBeforeQueuedSoundWorkStartsStillErasesItsPcm() {
+        val before = files
+        val run = Running(now() - MINUTE, Preferences(noise = true, clips = true), clock = context.timebase())
+        val dispatcher = StandardTestDispatcher()
+        val job = Job()
+        CoroutineScope(job + dispatcher).tracker(run, mic = true).use { engine ->
+            val pending = ShortArray(1600) { 730 }
+            val late = ShortArray(1600) { -12 }
+            val event = Event(engine.time(), EventType.TALK)
+            input.emit(event, pending)
+            assertEquals(730, pending[0].toInt())
+            job.cancel()
+            input.emit(event, late)
+            dispatcher.scheduler.advanceUntilIdle()
+            assertTrue(job.isCompleted)
+            assertTrue("Queued audio was retained", pending.all { it.toInt() == 0 })
+            assertTrue("Late audio was retained", late.all { it.toInt() == 0 })
+            assertEquals(listOf(EventType.START), requireNotNull(store.checkpoint()).events.map { it.type })
             assertNull(engine.finish(true, engine.time()))
             assertEquals(before, files)
         }

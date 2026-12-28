@@ -160,20 +160,51 @@ class ArchiveLimitsTest {
         Wav.save(clip, shortArrayOf(100, -100))
         val original = clip.readBytes()
         Archive.prepare(backup(audio).inputStream(), cache).use { batch ->
-            assertArrayEquals(original, batch.recording("example"))
-            invalid { batch.recording("missing") }
+            batch.recording("example") { assertArrayEquals(original, it) }
+            invalid { batch.recording("missing") { fail() } }
             val staged = batch.clip("example")
             Wav.save(staged, shortArrayOf(101, -100))
-            invalid { batch.recording("example") }
+            invalid { batch.recording("example") { fail() } }
             staged.writeBytes(original + 0)
-            invalid { batch.recording("example") }
+            invalid { batch.recording("example") { fail() } }
             staged.writeBytes(original.copyOf(45))
-            assertThrows(IOException::class.java) { batch.recording("example") }
+            assertThrows(IOException::class.java) { batch.recording("example") { fail() } }
             val changed = audio.copy(events = listOf(event.copy(note = "def")))
             File(batch.dir, "single.json").writeBytes(changed.encodedRecord())
             invalid { batch.session(audio.night) }
         }
         assertArrayEquals(arrayOf("sound.wav"), cache.list())
+    }
+
+    @Test fun recordingBuffersAreClearedAfterSuccessfulAndFailedConsumers() {
+        val event = Event(2000, EventType.NOISE, clip = "sound")
+        val audio = single.copy(night = single.night.copy(clipCount = 1), events = listOf(event))
+        val pcm = shortArrayOf(-16_384, 777, Short.MAX_VALUE)
+        Wav.save(clip, pcm)
+        val original = clip.readBytes()
+        assertArrayEquals(shortArrayOf(-16_384, 777, Short.MAX_VALUE), pcm)
+        Archive.prepare(backup(audio).inputStream(), cache).use { batch ->
+            fun verify(read: ((ByteArray) -> Unit) -> Unit) {
+                lateinit var retained: ByteArray
+                read {
+                    retained = it
+                    assertArrayEquals(original, it)
+                }
+                assertArrayEquals(ByteArray(original.size), retained)
+                assertThrows(IOException::class.java) {
+                    read {
+                        retained = it
+                        assertArrayEquals(original, it)
+                        throw IOException("Synthetic export failure")
+                    }
+                }
+                assertArrayEquals(ByteArray(original.size), retained)
+            }
+            verify { Wav.read(clip, it) }
+            verify { batch.recording("sound", it) }
+            assertArrayEquals(original, batch.clip("sound").readBytes())
+        }
+        assertArrayEquals(original, clip.readBytes())
     }
 
     @Test fun incompleteOrUnwritableFilesNeverBecomeAReviewedImport() {

@@ -150,17 +150,23 @@ class Microphone(
         val down = Downsample()
         val speech = ShortArray(640)
         var ticks = 0
-        while (read(input, block)) {
-            if (sonar != null && ++ticks % 5 == 0 && routedAway()) {
-                stopProbe()
-                window.echoStatus = "Sonar stopped · audio output changed"
-                sonar = null
-                if (!prefs.noise) break
+        try {
+            while (read(input, block)) {
+                if (sonar != null && ++ticks % 5 == 0 && routedAway()) {
+                    stopProbe()
+                    window.echoStatus = "Sonar stopped · audio output changed"
+                    sonar = null
+                    if (!prefs.noise) break
+                }
+                sonar?.let { window.echo(it.process(block)) }
+                if (sounds == null) continue
+                if (rate == Sonar.RATE) { down.apply(block, speech); sounds.feed(speech) }
+                else sounds.feed(block)
             }
-            sonar?.let { window.echo(it.process(block)) }
-            if (sounds == null) continue
-            if (rate == Sonar.RATE) { down.apply(block, speech); sounds.feed(speech) }
-            else sounds.feed(block)
+        } finally {
+            block.fill(0)
+            speech.fill(0)
+            down.reset()
         }
     }
 

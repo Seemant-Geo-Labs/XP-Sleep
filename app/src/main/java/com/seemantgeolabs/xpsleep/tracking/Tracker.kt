@@ -113,7 +113,10 @@ internal class Tracker(
                     if (generation == token && safe.noise) sound(event, audio?.takeIf { safe.clips })
                 } catch (_: Exception) {
                     error = "Couldn’t save a sound. Check free space."
-                } finally { audio?.fill(0) }
+                }
+            }.invokeOnCompletion {
+                // Cancellation can prevent the coroutine body from starting.
+                audio?.fill(0)
             }
         }
         hub = sensors

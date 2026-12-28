@@ -75,7 +75,7 @@ internal fun rememberClipPlayback(vm: SleepModel): ClipPlayback {
 private suspend fun ClipPlayback.listen(vm: SleepModel, output: ClipOutput, id: String) {
     val played = try {
         // A queued clip can be off screen, with no preview to check its format.
-        val file = withContext(Dispatchers.IO) { vm.store.clip(id).also { Wav.read(it) } }
+        val file = withContext(Dispatchers.IO) { vm.store.clip(id).also { Wav.read(it) { Unit } } }
         if (current != id) return
         output.play(file) { position, duration -> update(id, position, duration) }
     } catch (cancelled: CancellationException) {
@@ -97,8 +97,9 @@ internal fun rememberClipExport(vm: SleepModel): (Recording) -> Unit {
         val requested = exporting
         exporting = ""
         if (dest != null) vm.work("Saving clip", {
-            val bytes = Wav.read(vm.store.clip(requested))
-            requireNotNull(vm.context.contentResolver.openOutputStream(dest, "wt")).use { it.write(bytes) }
+            Wav.read(vm.store.clip(requested)) { bytes ->
+                requireNotNull(vm.context.contentResolver.openOutputStream(dest, "wt")).use { it.write(bytes) }
+            }
         }) { vm.show("Audio saved") }
     }
     return { recording ->

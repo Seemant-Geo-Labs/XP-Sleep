@@ -6,6 +6,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.*
 
+/** The caller can use these bytes only during the callback, including on failed reads and writes. */
+private inline fun <T> withBytes(size: Int, action: (ByteArray) -> T): T {
+    val bytes = ByteArray(size)
+    return try { action(bytes) } finally { bytes.fill(0) }
+}
+
 @Serializable
 data class BackupInfo(
     val format: String = "XP-Sleep",
@@ -66,21 +72,22 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
     }
 
     /** Cache files can disappear under storage pressure while the preview is open. */
-    private fun reviewed(file: File): ByteArray {
+    private fun <T> reviewed(file: File, consume: (ByteArray) -> T): T {
         val expected = requireNotNull(staged[file.name])
-        return DataInputStream(file.inputStream()).use { input ->
-            val bytes = ByteArray(expected.size)
-            input.readFully(bytes)
-            require(input.read() == -1 && CRC32().apply { update(bytes) }.value == expected.crc) {
-                "The import changed after review. Choose the file again."
+        return withBytes(expected.size) { bytes ->
+            DataInputStream(file.inputStream()).use { input ->
+                input.readFully(bytes)
+                require(input.read() == -1 && CRC32().apply { update(bytes) }.value == expected.crc) {
+                    "The import changed after review. Choose the file again."
+                }
             }
-            bytes
+            consume(bytes)
         }
     }
 
     fun session(night: Night): Session {
         require(night.id in ids)
-        val text = reviewed(File(dir, "${night.id}.json")).decodeToString(throwOnInvalidSequence = true)
+        val text = reviewed(File(dir, "${night.id}.json")) { it.decodeToString(throwOnInvalidSequence = true) }
         val record = json.decodeFromString<Session>(text).checked()
         require(record.night == night) { "An entry changed after review. Choose the file again." }
         return record
@@ -89,7 +96,7 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
         require(Wav.valid(bytes)) { "The backup contains an invalid recording." }
         store(clip(id), bytes)
     }
-    internal fun recording(id: String) = reviewed(clip(id))
+    internal fun recording(id: String, consume: (ByteArray) -> Unit) = reviewed(clip(id), consume)
     internal fun clip(id: String): File {
         require(id.isId())
         return File(dir, "$id.wav")
@@ -146,7 +153,7 @@ object Archive {
                 require(starts.add(record.night.start)) { "Two entries have the same start time." }
                 entry("records/${record.night.id}.json", bytes)
                 record.events.mapNotNull { it.clip }.forEach { id ->
-                    entry("clips/$id.wav", Wav.read(audioFile(id)))
+                    Wav.read(audioFile(id)) { entry("clips/$id.wav", it) }
                 }
             }
             require(starts.size == info.records) { "History changed. Export again." }
@@ -205,15 +212,22 @@ object Archive {
     private fun readZip(archive: ZipFile, batch: ImportBatch) {
         val budget = ArchiveBudget()
         val found = mutableSetOf<String>()
-        fun read(entry: ZipEntry, limit: Int): ByteArray {
+        fun <T> read(entry: ZipEntry, limit: Int, consume: (ByteArray) -> T): T {
             require(entry.size in 1..limit.toLong() && !entry.isDirectory)
             budget.include(entry.size)
-            val bytes = ByteArrayOutputStream(entry.size.toInt())
-            archive.extract(entry, bytes)
-            return bytes.toByteArray()
+            return withBytes(entry.size.toInt()) { bytes ->
+                val crc = CRC32()
+                DataInputStream(CheckedInputStream(archive.getInputStream(entry), crc)).use { input ->
+                    input.readFully(bytes)
+                    require(input.read() == -1 && crc.value == entry.crc) { "Damaged backup entry." }
+                }
+                consume(bytes)
+            }
         }
         val manifest = requireNotNull(archive.getEntry("manifest.json")) { "This ZIP has no XP-Sleep manifest." }
-        val info = json.decodeFromString<BackupInfo>(read(manifest, MAX_MANIFEST_BYTES).decodeToString(throwOnInvalidSequence = true)).checked()
+        val info = read(manifest, MAX_MANIFEST_BYTES) {
+            json.decodeFromString<BackupInfo>(it.decodeToString(throwOnInvalidSequence = true)).checked()
+        }
         batch.info = info
         val names = mutableSetOf<String>()
         for (entry in archive.entries()) {
@@ -222,14 +236,16 @@ object Archive {
             when {
                 name == "manifest.json" -> Unit
                 name.startsWith("records/") -> {
-                    val item = json.decodeFromString<Session>(read(entry, MAX_RECORD_BYTES).decodeToString(throwOnInvalidSequence = true))
+                    val item = read(entry, MAX_RECORD_BYTES) {
+                        json.decodeFromString<Session>(it.decodeToString(throwOnInvalidSequence = true))
+                    }
                     require(name == "records/${item.night.id}.json")
                     batch.stage(item)
                 }
                 name.startsWith("clips/") -> {
                     val id = name.removePrefix("clips/").removeSuffix(".wav")
                     require(info.audio && id.isId() && name == "clips/$id.wav" && found.add(id))
-                    batch.stageClip(id, read(entry, MAX_CLIP_BYTES))
+                    read(entry, MAX_CLIP_BYTES) { batch.stageClip(id, it) }
                 }
                 else -> throw IllegalArgumentException("Unexpected file in this backup.")
             }
@@ -244,14 +260,16 @@ object Archive {
     }
 
     private fun InputStream.copyBounded(output: OutputStream, max: Long): Long {
-        val buf = ByteArray(32_768)
-        var size = 0L
-        while (true) {
-            val count = read(buf)
-            if (count == -1) return size
-            size += count
-            require(size <= max) { "File exceeds the import size limit." }
-            output.write(buf, 0, count)
+        return withBytes(32_768) { buf ->
+            var size = 0L
+            while (true) {
+                val count = read(buf)
+                if (count == -1) break
+                size += count
+                require(size <= max) { "File exceeds the import size limit." }
+                output.write(buf, 0, count)
+            }
+            size
         }
     }
 }
@@ -266,23 +284,26 @@ object Wav {
     fun valid(bytes: ByteArray) = bytes.size > 44 && bytes.size % 2 == 0 &&
         bytes.copyOfRange(0, 44).contentEquals(header(bytes.size - 44))
 
-    fun read(file: File): ByteArray {
+    fun <T> read(file: File, consume: (ByteArray) -> T): T {
         val size = file.length()
         require(size in 46L..Archive.MAX_CLIP_BYTES.toLong()) { "A clip is missing. Try a backup without audio." }
-        val bytes = ByteArray(size.toInt())
-        DataInputStream(file.inputStream()).use { input ->
-            input.readFully(bytes)
-            require(input.read() == -1 && valid(bytes)) { "A recording is damaged. Try a backup without audio." }
+        return withBytes(size.toInt()) { bytes ->
+            DataInputStream(file.inputStream()).use { input ->
+                input.readFully(bytes)
+                require(input.read() == -1 && valid(bytes)) { "A recording is damaged. Try a backup without audio." }
+            }
+            consume(bytes)
         }
-        return bytes
     }
 
     fun save(file: File, pcm: ShortArray) {
-        file.outputStream().buffered().use { out ->
-            out.write(header(pcm.size * 2))
-            val data = ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            data.asShortBuffer().put(pcm)
-            out.write(data.array())
+        file.outputStream().use { out ->
+            val size = Math.multiplyExact(pcm.size, 2)
+            out.write(header(size))
+            withBytes(size) { data ->
+                ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm)
+                out.write(data)
+            }
         }
     }
 }

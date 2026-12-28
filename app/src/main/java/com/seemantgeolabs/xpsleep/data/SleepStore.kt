@@ -409,12 +409,13 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
     private fun copyRecordings(record: Session, batch: ImportBatch, created: MutableList<File>): Session {
         val events = record.events.map { event ->
             val old = event.clip ?: return@map event
-            val audio = batch.recording(old)
             val id = newId()
             val dest = clip(id)
-            check(dest.createNewFile()) { "Couldn’t create a new recording." }
-            created.add(dest)
-            dest.writeBytes(audio)
+            batch.recording(old) { audio ->
+                check(dest.createNewFile()) { "Couldn’t create a new recording." }
+                created.add(dest)
+                dest.writeBytes(audio)
+            }
             event.copy(clip = id)
         }
         return record.copy(events = events)

@@ -73,8 +73,7 @@ data class ClipWaveform(val milliseconds: Int, val peaks: List<Float>, val peakD
     companion object {
         private const val BARS = 64
 
-        fun load(file: File): ClipWaveform {
-            val bytes = Wav.read(file)
+        fun load(file: File) = Wav.read(file) { bytes ->
             val pcm = ByteBuffer.wrap(bytes, 44, bytes.size - 44).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val size = pcm.remaining()
             val bars = FloatArray(minOf(size, BARS))
@@ -85,7 +84,7 @@ data class ClipWaveform(val milliseconds: Int, val peaks: List<Float>, val peakD
             }
             val loudest = bars.max()
             val db = if (loudest == 0f) null else (20 * log10(loudest)).roundToInt()
-            return ClipWaveform((size / 16.0).roundToInt(), bars.toList(), db)
+            ClipWaveform((size / 16.0).roundToInt(), bars.toList(), db)
         }
     }
 }
