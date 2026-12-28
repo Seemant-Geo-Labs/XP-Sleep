@@ -33,7 +33,7 @@ object BioSignals {
         val flags = data.u8(0)
         if (flags and 6 == 4) return null
         val bpm = if (flags and 1 != 0) data.u16(1) else data.u8(1)
-        if (bpm !in 20..250) return null
+        if (bpm !in Vital.HR.range) return null
         if (index == data.size) return HeartReading(bpm)
         val rr = mutableListOf<Int>()
         val gaps = mutableSetOf<Int>()
@@ -45,18 +45,18 @@ object BioSignals {
         return HeartReading(bpm, rr, breaks = gaps)
     }
 
-    private fun sfloat(bits: Int): Int? {
-        val raw = bits and 4095
-        if (raw in 0x7fe..0x802) return null
-        val mantissa = if (raw >= 2048) raw - 4096 else raw
+    /** Sign-extend both IEEE 11073 fields. All five special words (0x07FE..0x0802)
+     * have exponent zero and fall outside both PLX ranges. A scaled mantissa can be valid. */
+    private fun sfloat(bits: Int): Double {
+        val mantissa = (bits shl 20) shr 20
         val exp = (bits shl 16) shr 28
-        return (mantissa * 10.0.pow(exp)).roundToInt()
+        return mantissa * 10.0.pow(exp)
     }
 
     fun oximeter(data: ByteArray, spotCheck: Boolean = false): HeartReading? {
         if (data.size < 5 || !reliable(data, spotCheck)) return null
-        val oxygen = sfloat(data.u16(1))?.takeIf { it in 1..100 }
-        val bpm = sfloat(data.u16(3))?.takeIf { it in 20..250 }
+        val oxygen = Vital.SPO2.reading(sfloat(data.u16(1)))
+        val bpm = Vital.HR.reading(sfloat(data.u16(3)))
         return if (oxygen == null && bpm == null) null else HeartReading(bpm, oxygen = oxygen)
     }
 

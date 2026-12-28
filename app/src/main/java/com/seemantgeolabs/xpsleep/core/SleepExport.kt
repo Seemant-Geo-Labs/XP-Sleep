@@ -64,12 +64,6 @@ internal object ExportTimes {
     }
 }
 
-internal enum class Vital(val range: IntRange, val label: String, val unit: String) {
-    HR(20..250, "Heart rate", " bpm"),
-    SPO2(1..100, "Oxygen", "%"),
-    RR(1..80, "Breath rate", " / min"),
-}
-
 internal data class Observation(val at: Long, val type: Vital, val value: Int)
 
 /** The same separator must delimit the label, millisecond timestamp and optional value. */
@@ -88,9 +82,8 @@ internal fun Event.observation(): Observation? {
     if (type != EventType.IMPORT) return null
     val event = original() ?: return null
     val type = Vital.entries.firstOrNull { it.name == event.name } ?: return null
-    val value = event.value?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
-    if (value < type.range.first || value > type.range.last) return null
-    return Observation(at, type, value.roundToInt())
+    val value = event.value?.replace(',', '.')?.toDoubleOrNull() ?: return null
+    return type.reading(value)?.let { Observation(at, type, it) }
 }
 
 private fun List<Observation>.averageOf(type: Vital) = filter { it.type == type }.map { it.value }.mean()
