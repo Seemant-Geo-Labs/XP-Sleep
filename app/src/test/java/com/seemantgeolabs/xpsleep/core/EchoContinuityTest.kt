@@ -26,6 +26,15 @@ class EchoContinuityTest {
         }
     }
 
+    @Test fun theMinimumSampleRateAndRecordingLengthBothApplyBeforeCheckingCycles() {
+        for (rate in listOf(2, 4, hz, 50)) {
+            val wave = DoubleArray(rate * 20) { 1200 + 20 * sin(2 * PI * it / (4 * rate)) }
+            assertEquals(15, respiration(wave, rate))
+            assertNull(respiration(wave.copyOf(wave.size - 1), rate))
+        }
+        for (rate in listOf(-1, 0, 1)) assertNull(respiration(signal(15), rate))
+    }
+
     @Test fun flatOrNoisySectionsBreakThePatternAtAnyPosition() {
         val random = Random(5344)
         for (rate in listOf(6, 10, 15, 20, 25, 30)) {
@@ -68,6 +77,26 @@ class EchoContinuityTest {
 
     private fun probe(carrier: Int, amplitude: Double) = ShortArray(Sonar.FRAME) { i ->
         (amplitude * sin(2 * PI * carrier * i / Sonar.RATE)).roundToInt().toShort()
+    }
+
+    @Test fun aWeakSignalAgainstNeighboringFrequenciesResetsTheMovementBaseline() {
+        for (hz in listOf(18_000, 19_000, 20_000)) {
+            val sonar = Sonar(hz)
+            val tone = probe(hz, 2000.0)
+            fun noisy(level: Double): ShortArray {
+                val low = probe(hz - 250, level)
+                val high = probe(hz + 250, level)
+                return ShortArray(tone.size) { (low[it] + tone[it] + high[it]).toShort() }
+            }
+            assertEquals(Echo(0, 12, null), sonar.process(noisy(500.0)))
+            assertEquals(Echo(null, 11, null), sonar.process(noisy(550.0)))
+            assertEquals(0, sonar.process(probe(hz, -2000.0)).movement)
+            assertTrue(requireNotNull(sonar.process(tone).movement) > 0)
+            assertNull(sonar.process(probe(hz, 7.0)).movement)
+            assertEquals(0, sonar.process(probe(hz, 9.0)).movement)
+            assertNull(sonar.process(probe(hz, 31_001.0)).movement)
+            assertEquals(0, sonar.process(probe(hz, 30_999.0)).movement)
+        }
     }
 
     @Test fun clearCarrierWithoutSustainedModulationStillMeasuresMovement() {

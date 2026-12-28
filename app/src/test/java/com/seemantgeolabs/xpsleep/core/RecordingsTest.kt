@@ -41,6 +41,20 @@ class RecordingsTest {
         assertEquals(events, pages.flatMap { it.clips }.map { it.event })
     }
 
+    @Test fun aPageStartingAtANightBoundaryDoesNotReadAnyAudioMetadataFromTheSkippedNight() = runBlocking {
+        val next = session(first - 2 * DAY, 1)
+        val entries = listOf(b.night, next.night)
+        val page = RecordingFilter().page(entries, 1) { id ->
+            assertEquals(next.night.id, id)
+            next
+        }
+        assertEquals(next.events.first(), page.clips.single().event)
+        assertFalse(page.more)
+        assertEquals(0, page.unreadable)
+        val last = RecordingFilter().page(listOf(b.night), 1) { error("No remaining recordings") }
+        assertEquals(RecordingPage(emptyList(), false, 0), last)
+    }
+
     @Test fun filtersUseTheRecordingsOwnWakeDateAndSkipUnrelatedRecords() = runBlocking {
         val query = RecordingFilter(starred = true, type = EventType.SNORE, wakeDay = date.toEpochDay())
         val matches = query.page(history, 0) { id -> assertEquals(a.night.id, id); a }

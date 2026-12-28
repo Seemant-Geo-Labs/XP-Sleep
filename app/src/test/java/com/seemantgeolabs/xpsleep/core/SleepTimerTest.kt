@@ -126,5 +126,17 @@ class SleepTimerTest {
         assertFalse(n.copy(source = Source.MANUAL).pendingTimer)
     }
 
+    @Test fun aTimerCanOnlyDeductCompleteMinutesWithinItsSavedDuration() {
+        for (millis in listOf(1000L, 59_999L, MINUTE, MINUTE + 999, 119_999L, 2 * MINUTE, MAX_NIGHT)) {
+            val entry = Analysis.finish(run, at + millis, emptyList(), emptyList())
+            val maximum = (millis / MINUTE).toInt()
+            val confirmed = entry.withTimerEstimate(maximum)
+            assertEquals((millis % MINUTE / 1000).toInt(), confirmed.night.sleepSec)
+            assertEquals(entry, confirmed.withTimerEstimate(null))
+            assertEquals((millis / 1000).toInt(), entry.withTimerEstimate(0).night.sleepSec)
+            invalid { entry.withTimerEstimate(maximum + 1) }
+        }
+    }
+
     private fun invalid(test: () -> Unit) = assertThrows(IllegalArgumentException::class.java, test)
 }

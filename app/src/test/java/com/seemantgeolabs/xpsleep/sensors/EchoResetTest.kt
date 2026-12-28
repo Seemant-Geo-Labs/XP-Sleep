@@ -19,6 +19,31 @@ class EchoResetTest {
         frames.feed(block, elapsed)
     }
 
+    @Test fun aStoppedOrFailedCaptureClearsTheEntireReusableMicrophoneBuffer() {
+        for (failure in listOf(false, true)) {
+            val stream = AcousticFrames(window, Sonar.RATE, Sonar(19_000))
+            var reads = 0
+            lateinit var buffer: ShortArray
+            fun capture() = stream.capture({ elapsed += 40; elapsed }) { input ->
+                input.fill(1234)
+                if (++reads == 1) {
+                    buffer = input
+                    true
+                } else {
+                    assertSame(buffer, input)
+                    if (failure) throw java.io.IOException("Microphone disconnected")
+                    false
+                }
+            }
+            stream.use {
+                if (failure) assertThrows(java.io.IOException::class.java) { capture() } else capture()
+                assertEquals(2, reads)
+                assertArrayEquals(ShortArray(Sonar.FRAME), buffer)
+                window.discardInterval()
+            }
+        }
+    }
+
     @Test fun settlingMotionMustNotReachTheFirstQuietPeriod() {
         val positive = sonar.probe()
         val negative = ShortArray(positive.size) { (-positive[it]).toShort() }

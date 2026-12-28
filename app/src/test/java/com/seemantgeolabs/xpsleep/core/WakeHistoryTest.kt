@@ -101,6 +101,8 @@ class WakeHistoryTest {
     }
 
     @Test fun malformedMetadataCannotBecomeAnObservation() {
+        val incomplete = Event(at + 1000, EventType.SNOOZE, wake = WakeMark(early.occurrence, AlarmKind.REGULAR))
+        assertThrows(IllegalArgumentException::class.java) { listOf(markers.first(), incomplete).wakeHistory() }
         for (mark in listOf(
             WakeMark("", AlarmKind.NAP), WakeMark("b", AlarmKind.TEST),
             WakeMark("a", AlarmKind.SNOOZE, 1), WakeMark("b", AlarmKind.REGULAR, -1),

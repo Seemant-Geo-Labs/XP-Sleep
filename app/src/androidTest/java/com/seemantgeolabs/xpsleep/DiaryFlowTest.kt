@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.test.*
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -20,6 +21,15 @@ import java.io.IOException
 import java.io.OutputStream
 import java.time.LocalDate
 import java.time.ZoneId
+
+// JUnit inspects every method signature. Keep Android 15's text type out of the test class.
+@RequiresApi(35)
+private fun pageText(page: PdfRenderer.Page): String = buildString {
+    for (section in page.textContents) {
+        if (isNotEmpty()) append(' ')
+        append(section.text)
+    }
+}
 
 @RunWith(AndroidJUnit4::class)
 class DiaryFlowTest : TrackingFixture() {
@@ -41,7 +51,7 @@ class DiaryFlowTest : TrackingFixture() {
                     renderer.openPage(index).use { page ->
                         assertEquals(595, page.width)
                         assertEquals(842, page.height)
-                        if (Build.VERSION.SDK_INT >= 35) page.textContents.joinToString(" ") { it.text } else ""
+                        if (Build.VERSION.SDK_INT >= 35) pageText(page) else ""
                     }
                 }
             }

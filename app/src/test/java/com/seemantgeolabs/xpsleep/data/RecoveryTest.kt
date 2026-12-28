@@ -106,6 +106,42 @@ class RecoveryTest {
         assertEquals(listOf(reading, Sample(begin, 300, Phase.PAUSED)), result.samples)
     }
 
+    @Test fun earlierMarkersCannotReplaceTheFinalResumeGapOrStop() {
+        val pause = Event(limit - 6 * MINUTE, EventType.PAUSE)
+        val paused = requireNotNull(run.changePause(pause.at, 5, 0))
+        val earlier = listOf(first, Event(start + MINUTE, EventType.PAUSE), Event(start + 2 * MINUTE, EventType.RESUME),
+            Event(start + 3 * MINUTE, EventType.GAP), pause)
+        val result = Checkpoint(paused, listOf(reading.copy(seconds = 60)), earlier).atLimit()
+        val resume = Event(limit - MINUTE, EventType.RESUME, "Timed pause ended")
+        assertEquals(earlier + resume + gap + stop, result.events)
+        assertEquals(360, result.pausedSeconds())
+        assertEquals(listOf(stop), paused.closingEvents(limit, result.events.dropLast(1)))
+        assertEquals(listOf(gap, stop), paused.closingEvents(limit, earlier + stop.copy(at = limit - 1)))
+        assertEquals(emptyList<Event>(), paused.closingEvents(limit, result.events))
+    }
+
+    @Test fun lateAutomaticResumeOnlyMarksAGapWhenSensorsWereExpected() {
+        val begin = limit - 5 * MINUTE - 5_001
+        val pause = Event(begin, EventType.PAUSE)
+        val paused = requireNotNull(run.changePause(begin, 5, 0))
+        val history = listOf(first, pause)
+        val resume = Event(limit - 5_001, EventType.RESUME, "Timed pause ended")
+        fun finish(recording: Running) = Checkpoint(recording, emptyList(), history).atLimit()
+        assertEquals(history + resume + gap + stop, finish(paused).events)
+        val atThreshold = requireNotNull(run.changePause(begin + 1, 5, 0))
+        val onTime = Checkpoint(atThreshold, emptyList(), listOf(first, pause.copy(at = begin + 1))).atLimit()
+        assertEquals(listOf(first, pause.copy(at = begin + 1), resume.copy(at = limit - 5000), stop), onTime.events)
+        val saving = finish(paused.copy(savingPower = true))
+        val timer = finish(paused.copy(prefs = run.prefs.copy(timerOnly = true)))
+        for (entry in listOf(saving, timer)) {
+            assertEquals(history + resume + stop, entry.events)
+            assertEquals(300, entry.pausedSeconds())
+            assertFalse(entry.night.hasSleepEstimate)
+        }
+        assertEquals(3300, saving.night.unknownSec)
+        assertEquals(3600, timer.night.unknownSec)
+    }
+
     @Test fun aTimerUsesTheLastMarkerSlotToCloseThePauseAtItsRecordedTime() {
         val timer = run.copy(prefs = run.prefs.copy(timerOnly = true))
         val begin = start + MINUTE

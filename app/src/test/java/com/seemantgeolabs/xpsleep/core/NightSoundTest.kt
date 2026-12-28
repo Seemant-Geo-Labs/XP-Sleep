@@ -61,6 +61,18 @@ class NightSoundTest {
         }
     }
 
+    @Test fun invalidSilenceScoresAbortClassificationEvenWhenOtherScoresLookPlausible() {
+        val scores = FloatArray(521).apply { this[38] = 0.85f }
+        for (invalid in listOf(-0.01f, 1.01f, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN)) {
+            scores[494] = invalid
+            assertNull(settings.recognize(scores::get))
+        }
+        scores[494] = 0f
+        assertEquals(EventType.SNORE to 85, settings.recognize(scores::get))
+        scores[494] = 1f
+        assertNull(settings.recognize(scores::get))
+    }
+
     @Test fun disabledCategoriesCannotSuppressOtherDetections() {
         assertTrue(settings.hasRecognition)
         val disabled = settings.copy(levels = SoundCategory.entries.associateWith { Sensitivity.OFF })

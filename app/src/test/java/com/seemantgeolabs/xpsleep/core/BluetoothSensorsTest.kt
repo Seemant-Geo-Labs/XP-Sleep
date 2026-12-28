@@ -95,5 +95,7 @@ class BluetoothSensorsTest {
         assertThrows(IllegalArgumentException::class.java) { single.copy(bleAddress = " ").checked() }
         pair.copy(oximeter = probe.copy(name = "x".repeat(128))).checked()
         single.copy(bleName = "x".repeat(128)).checked()
+        val withoutAddress = phone.copy(bleName = "x".repeat(128)).checked()
+        assertTrue(withoutAddress.bleInputs().isEmpty())
     }
 }

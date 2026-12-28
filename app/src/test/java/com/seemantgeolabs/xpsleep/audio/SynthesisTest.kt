@@ -52,6 +52,26 @@ class SynthesisTest {
         checkTone(Tone.FLUTE, Levels(9247, 1026, 23), Levels(12349, 1728, -29), Levels(12388, 2749, -20))
     }
 
+    @Test fun oneStereoFrameAtATimePreservesBothChannelsAndTheNextBuffer() {
+        for (alarm in listOf(Tone.HARP, null)) {
+            fun warmedUp() = Synthesis(alarm, WakeBeat.HZ40, Random(12345)).apply {
+                mix(mapOf("beat" to 50, "surf" to 35))
+                render(ShortArray(2400))
+            }
+            val chunked = warmedUp()
+            val expected = ShortArray(512).also(warmedUp()::render)
+            val actual = ShortArray(512)
+            val pair = ShortArray(2)
+            repeat(128) { index ->
+                chunked.render(pair)
+                pair.copyInto(actual, index * 2)
+            }
+            ShortArray(256).also(chunked::render).copyInto(actual, 256)
+            assertTrue((0 until 128).any { actual[2 * it] != actual[2 * it + 1] })
+            assertArrayEquals(expected, actual)
+        }
+    }
+
     @Test fun birdsAndTideKeepTheirChangesInPitchAndLevel() {
         checkTone(Tone.BIRDS, Levels(6736, 2838, 2), Levels(3909, 1657, 1), Levels(8645, 3840, 6))
         checkTone(Tone.TIDE, Levels(8767, 2084, 624), Levels(6709, 2226, -3727), Levels(4486, 1779, -2743))

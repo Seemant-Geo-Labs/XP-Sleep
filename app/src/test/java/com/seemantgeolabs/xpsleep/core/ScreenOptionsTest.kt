@@ -20,7 +20,10 @@ class ScreenOptionsTest {
         val custom = ScreenOptions(StartScreen.ALARMS, MorningScreen.TRENDS, true, false, AlarmOrder.TIME)
         val prefs = Preferences(screens = custom)
         val read = json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked()
-        assertEquals(custom, RestoreOptions(preferences = true).restoredPreferences(read).screens)
+        val restored = RestoreOptions(preferences = true).restoredPreferences(read).screens
+        assertEquals(custom, restored)
+        assertFalse(restored.reportNotification)
+        assertTrue(restored.rateFirst)
         assertThrows(IllegalArgumentException::class.java) {
             json.decodeFromString<ScreenOptions>("""{"start":"DETAIL"}""")
         }

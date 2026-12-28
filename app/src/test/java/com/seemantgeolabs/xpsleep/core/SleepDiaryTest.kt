@@ -43,10 +43,16 @@ class SleepDiaryTest {
 
     @Test fun sensorAndRatingConsentAreSeparateAndMissingIsDifferentFromZero() {
         val data = Trends(listOf(night, nap), 450, 1, date)
-        val readings = data.diary(includeReadings = true).rows.single()
+        val sensorsOnly = data.diary(includeReadings = true)
+        assertTrue(sensorsOnly.includeReadings)
+        assertFalse(sensorsOnly.includeRating)
+        val readings = sensorsOnly.rows.single()
         assertNull(readings.rating)
         assertEquals(DiaryReadings(61, 97, 44, 13, 0), readings.readings)
-        val rating = data.diary(includeRating = true).rows.single()
+        val ratingOnly = data.diary(includeRating = true)
+        assertFalse(ratingOnly.includeReadings)
+        assertTrue(ratingOnly.includeRating)
+        val rating = ratingOnly.rows.single()
         assertNull(rating.readings)
         assertEquals(3.5, rating.rating)
         val manual = Night(night.start, end, zone = "UTC", sleepSec = 0)

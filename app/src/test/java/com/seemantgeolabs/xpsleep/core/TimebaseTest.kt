@@ -8,6 +8,14 @@ class TimebaseTest {
     private val base = Timebase(8, at - DAY)
     private val run = Running(at, Preferences(), clock = base)
 
+    @Test fun journalTimestampsUseEpochMillisecondsFromTheWallClock() {
+        val before = System.currentTimeMillis()
+        val reading = now()
+        val after = System.currentTimeMillis()
+        assertTrue(reading in minOf(before, after)..maxOf(before, after))
+        assertEquals(reading, reading.local().toInstant().toEpochMilli())
+    }
+
     @Test fun bootZeroIsAValidClockForRecoveryAndRinging() {
         val first = base.copy(boot = 0)
         val changed = first.copy(origin = first.origin + HOUR)

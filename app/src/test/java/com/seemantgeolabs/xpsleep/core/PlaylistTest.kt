@@ -122,6 +122,7 @@ class PlaylistTest {
             invalid { settings.copy(minimumMin = min).checked() }
             invalid { program.copy(minimumMin = min).start(0, 0) }
         }
+        bounds(0..720) { program.copy(minutes = it).checked() }
         for (min in listOf(-1, 721)) invalid { program.copy(minutes = min).start(0, 0) }
         assertEquals(720 * MINUTE, program.copy(minutes = 720).start(0, 0).end)
     }

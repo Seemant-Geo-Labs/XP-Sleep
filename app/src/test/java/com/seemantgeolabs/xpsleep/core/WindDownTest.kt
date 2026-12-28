@@ -11,6 +11,20 @@ class WindDownTest {
     }
     private val end = at + 5 * MINUTE
 
+    @Test fun theMixerOffersADistinctLabelForEachLayerAndCanPlayEachPreset() {
+        assertEquals(SoundLayer.entries.size, SOUNDS.size)
+        assertEquals(SOUNDS.size, SOUNDS.values.toSet().size)
+        assertTrue(SOUNDS.values.none { it.isBlank() })
+        assertEquals("Binaural tones · 4 Hz", SOUNDS["beat"])
+        assertEquals("Binaural tones · 2 Hz", SOUNDS["beat2"])
+        for ((name, levels) in soundPresets) {
+            assertTrue(name.isNotBlank())
+            val prefs = Preferences(mix = levels).checked()
+            assertEquals(levels, prefs.soundProgram().mix)
+            assertNull(prefs.soundProgram().start(at, 0).playlist)
+        }
+    }
+
     @Test fun savedMixesRoundTripAndDoNotOverwritePresetsOrOtherNames() {
         val first = WindDown(fadeOnRest = true).save("  Cabin ", mix + ("brown" to 0))
         assertEquals(mapOf("Cabin" to mix), first.saved)

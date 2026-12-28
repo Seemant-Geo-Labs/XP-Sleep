@@ -1,8 +1,14 @@
 package com.seemantgeolabs.xpsleep.core
 
 import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
 import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
 import org.junit.Assert.*
 import org.junit.Test
 import java.security.MessageDigest
@@ -28,6 +34,21 @@ class ScanCodeTest {
     }
 
     private fun scan(data: ByteArray, kind: Challenge) = ScanCode.camera(kind, data, width, height, stride)
+
+    @Test fun anEmptyButReadableQrCodeCannotBecomeADismissalTask() {
+        val matrix = Encoder.encode("", ErrorCorrectionLevel.M).matrix
+        val data = ByteArray(stride * height) { -1 }
+        for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+            if (matrix[x, y].toInt() == 0) continue
+            for (row in 0 until 8) {
+                val offset = (48 + y * 8 + row) * stride + 48 + x * 8
+                data.fill(0, offset, offset + 8)
+            }
+        }
+        val source = PlanarYUVLuminanceSource(data, stride, height, 0, 0, width, height, false)
+        assertEquals("", QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text)
+        assertNull(scan(data, Challenge.QR))
+    }
 
     @Test fun originalQrAndNfcFingerprintsRemainUsable() {
         val text = "https://example.invalid/dont-open"

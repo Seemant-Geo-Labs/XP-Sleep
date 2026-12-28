@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.AlarmReceiver
 import com.seemantgeolabs.xpsleep.alarms.AlarmService
+import com.seemantgeolabs.xpsleep.alarms.RingTimeout
 import com.seemantgeolabs.xpsleep.alarms.ScheduleProblem
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.*
@@ -27,6 +28,7 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.TimeZone
 
 @RunWith(AndroidJUnit4::class)
 class BlockedAlarmTest {
@@ -76,13 +78,13 @@ class BlockedAlarmTest {
         assertNull(system.nextAlarmClock)
     }
 
-    private suspend fun interrupted(): Ring {
+    private suspend fun interrupted(first: Alarm = alarm): Ring {
         clock.schedule(later)
-        clock.schedule(alarm)
-        assertTrue(clock.fire(alarm.id, requireNotNull(alarm.fixed), smart = true))
+        clock.schedule(first)
+        assertTrue(clock.fire(first.id, requireNotNull(first.fixed), smart = true))
         withTimeout(10_000) { clock.state.first { it.ringing.isNotEmpty() } }
         val active = clock.book.ringing.single()
-        assertEquals(alarm, active.due.alarm)
+        assertEquals(first, active.due.alarm)
         assertTrue(active.smart)
         withTimeout(10_000) { AlarmService.active.first { it == active } }
         assertTrue(context.stopService(Intent(context, AlarmService::class.java)))
@@ -90,6 +92,67 @@ class BlockedAlarmTest {
         context.awaitRemoval(RING_ID)
         assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
         return active
+    }
+
+    @Test fun expiringAnInterruptedRingWithoutBackupsCannotRestartIt() = runBlocking {
+        val interrupted = interrupted()
+        assertEquals(RingTimeout.MISSED, clock.timeout(interrupted))
+        assertEquals(RingTimeout.STALE, clock.timeout(interrupted))
+        clock.resumeRinging(interrupted.occurrence)
+        assertNull(AlarmService.active.value)
+        assertTrue(clock.book.ringing.isEmpty())
+        assertEquals(listOf(later), clock.book.alarms)
+        assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
+        assertEquals(clock.book, AlarmClock(context).book)
+    }
+
+    @Test fun aSecondTimeoutArmsOneDelayedBackupAndRetainsTheUnrelatedAlarm() = runBlocking {
+        val first = interrupted(alarm.copy(options = WakeOptions(backupAfterMin = 2, backupCount = 2)))
+        assertEquals(RingTimeout.ESCALATED, clock.timeout(first))
+        val next = clock.book.ringing.single()
+        assertNotEquals(first.occurrence, next.occurrence)
+        assertEquals(AlarmKind.BACKUP, next.due.alarm.kind)
+        assertEquals(alarm.id, next.due.alarm.parent)
+        assertEquals(1, next.due.alarm.backupTurn)
+        assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
+        val earliest = now() + 10 * MINUTE
+        assertEquals(RingTimeout.ESCALATED, clock.timeout(next))
+        assertEquals(RingTimeout.STALE, clock.timeout(next))
+        assertTrue(clock.book.ringing.isEmpty())
+        val backup = requireNotNull(clock.book.armed)
+        assertEquals(2, backup.alarm.backupTurn)
+        assertEquals(alarm.id, backup.alarm.parent)
+        assertFalse(backup.alarm.hasBackup)
+        assertTrue(backup.at in earliest..now() + 10 * MINUTE)
+        assertEquals(backup.at, system.nextAlarmClock?.triggerTime)
+        assertEquals(listOf(later, backup.alarm), clock.book.alarms)
+        assertEquals(clock.book, AlarmClock(context).book)
+        clock.remove(alarm.id)
+        assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
+    }
+
+    @Test fun aZoneChangeBeforeTheBroadcastRearmsLocalTimeAndRejectsAnOldSmartStart() {
+        val original = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            val deadline = now() / MINUTE * MINUTE + HOUR
+            val daily = Alarm(id = alarm.id, minute = deadline.local().toLocalTime().minutes(), days = 127,
+                smartMin = 120, tone = Tone.SILENT)
+            clock.schedule(daily)
+            assertEquals(deadline, system.nextAlarmClock?.triggerTime)
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            assertFalse(clock.fire(daily.id, deadline, smart = true))
+            val changed = deadline + DAY - 330 * MINUTE
+            assertEquals(Due(daily, changed), clock.book.armed)
+            assertEquals(changed, system.nextAlarmClock?.triggerTime)
+            assertFalse(clock.fire(daily.id, deadline, smart = false))
+            assertTrue(clock.book.ringing.isEmpty())
+            assertNull(AlarmService.active.value)
+            assertEquals(clock.book, AlarmClock(context).book)
+        } finally {
+            TimeZone.setDefault(original)
+            clock.remove(alarm.id)
+        }
     }
 
     @Test fun refusingAnEarlyLaunchLeavesTheExactDeadlineAndLaterAlarmsInPlace() {
@@ -263,6 +326,30 @@ class BlockedAlarmTest {
         val valid = Intent(AlarmClock.RESTORE).putExtra(AlarmClock.RETRY, ring.occurrence)
         instrument.runOnMainSync { receiver.onReceive(context, valid) }
         withTimeout(10_000) { AlarmService.active.first { it == ring } }
+        assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
+    }
+
+    @Test fun aTimeUpdateRestoresTheInterruptedOccurrenceAndKeepsTheLaterAlarm() = runBlocking {
+        val ring = interrupted()
+        val receiver = AlarmReceiver()
+        fun timeChanged() = instrument.runOnMainSync {
+            receiver.onReceive(context, Intent(Intent.ACTION_TIME_CHANGED))
+        }
+        timeChanged()
+        val retryAt = requireNotNull(system.nextAlarmClock).triggerTime
+        assertTrue(retryAt in ring.started until requireNotNull(later.fixed))
+        val resumed = withTimeout(10_000) { AlarmService.active.first { it != null } }
+        assertEquals(ring, resumed)
+        assertEquals(context.openRing(ring), context.awaitNotice(RING_ID, ring.started).contentIntent)
+        timeChanged()
+        assertEquals(ring, AlarmService.active.value)
+        assertEquals(listOf(ring), clock.book.ringing)
+        assertEquals(listOf(later), clock.book.alarms)
+        assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
+        AlarmService.respond(context, ring, false)
+        withTimeout(10_000) { AlarmService.active.first { it == null } }
+        timeChanged()
+        assertTrue(clock.book.ringing.isEmpty())
         assertEquals(later.fixed, system.nextAlarmClock?.triggerTime)
     }
 

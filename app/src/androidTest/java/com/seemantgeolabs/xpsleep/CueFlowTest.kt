@@ -61,4 +61,45 @@ class CueFlowTest : TrackingFixture() {
         clock.test(Alarm(tone = Tone.SILENT))
         for (mode in CueMode.entries) assertFalse(playCue(context, Cue(mode, 1)))
     }
+
+    @Test fun dreamAndSnoreCueRatesAreIndependentAndSurviveReopening() {
+        store.configure { it.copy(noise = true) }
+        shortcut("bedtime")
+        waitFor("Time to settle in")
+        tap("10 min")
+        ui.waitUntil(5000) { store.open().prefs.delayMin == 10 }
+        tap("Lucid dream cue")
+        tap("4 h")
+        waitFor("Quiet time needed")
+        ui.onNodeWithText("Wait between cues").assertDoesNotExist()
+        tap("3 min")
+        ui.onAllNodes(hasText("4") and isSelectable()).onFirst().performScrollTo().performClick()
+        waitFor("Wait between cues")
+        tap("2 h")
+        ui.onAllNodes(hasText("2") and isSelectable()).onLast().performScrollTo().performClick()
+        val defaults = CueSettings()
+        val dreams = defaults.copy(dream = defaults.dream.copy(pulses = 2), quietMin = 3, dreamCount = 4, dreamGapMin = 120)
+        ui.waitUntil(5000) { store.open().prefs.cues == dreams }
+        shortcut("sleep")
+        waitFor("Tracking setup")
+        tap("Tracking setup")
+        tap("Snore cue")
+        tap("Respond to snoring")
+        waitFor("Detections needed")
+        ui.onAllNodes(hasText("5") and isSelectable()).onFirst().performScrollTo().performClick()
+        tap("30 min")
+        tap("20")
+        val both = dreams.copy(snoreCount = 5, snoreGapMin = 30, snoreLimit = 20)
+        ui.waitUntil(5000) { store.open().prefs.cues == both }
+        ui.activityRule.scenario.recreate()
+        waitFor("Vibration · 5 detections")
+        ui.onNodeWithText("20").assertIsSelected()
+        tap("Respond to snoring")
+        ui.waitUntil(5000) { !store.open().prefs.nudge }
+        assertEquals(both, store.open().prefs.cues)
+        assertEquals(240, store.open().prefs.lucidMin)
+        assertEquals(10, store.open().prefs.delayMin)
+        assertFalse(store.open().prefs.clips)
+        assertNull(store.checkpoint())
+    }
 }
