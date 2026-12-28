@@ -45,25 +45,28 @@ class PlxMeasurementTest {
     }
 
     @Test fun bothLayoutsRequireEveryDeclaredFieldAndUseStatusAtItsActualOffset() {
-        for (spot in listOf(false, true)) {
-            for (flags in 0..31) {
-                val fields = if (spot) listOf(7, 2, 3, 2, 0) else listOf(4, 4, 2, 3, 2)
-                var bytes = packet(95, 77).apply { this[0] = flags.toByte() }
-                val warnings = mutableListOf<Int>()
-                for ((bit, length) in fields.withIndex()) {
-                    if (flags and (1 shl bit) == 0) continue
-                    if (bit == (if (spot) 1 else 2)) warnings += bytes.size + 1
-                    if (length == 3) warnings += bytes.size
-                    bytes += ByteArray(length)
-                }
-                val expected = HeartReading(77, oxygen = 95)
-                assertEquals(expected, BioSignals.oximeter(bytes, spot))
-                for (length in bytes.indices) assertNull(BioSignals.oximeter(bytes.copyOf(length), spot))
-                for (index in warnings) {
-                    val suspect = bytes.copyOf().apply { this[index] = 2 }
-                    assertNull(BioSignals.oximeter(suspect, spot))
-                }
-            }
+        for (flags in 0..31) {
+            checkLayout(flags, spot = true)
+            checkLayout(flags, spot = false)
+        }
+    }
+
+    private fun checkLayout(flags: Int, spot: Boolean) {
+        val fields = if (spot) listOf(7, 2, 3, 2, 0) else listOf(4, 4, 2, 3, 2)
+        val statusBit = if (spot) 1 else 2
+        var bytes = packet(95, 77).apply { this[0] = flags.toByte() }
+        val warnings = mutableListOf<Int>()
+        for ((bit, length) in fields.withIndex()) {
+            if (flags and (1 shl bit) == 0) continue
+            if (bit == statusBit) warnings += bytes.size + 1
+            if (length == 3) warnings += bytes.size
+            bytes += ByteArray(length)
+        }
+        assertEquals(HeartReading(77, oxygen = 95), BioSignals.oximeter(bytes, spot))
+        for (length in bytes.indices) assertNull(BioSignals.oximeter(bytes.copyOf(length), spot))
+        for (index in warnings) {
+            val suspect = bytes.copyOf().apply { this[index] = 2 }
+            assertNull(BioSignals.oximeter(suspect, spot))
         }
     }
 }
