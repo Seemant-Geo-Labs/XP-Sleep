@@ -13,13 +13,17 @@ data class QuietHrv(val firstAt: Long, val firstMs: Int, val lastEnd: Long, val 
     val lastAt get() = lastEnd - WINDOW_MS
 
     fun checkBounds(start: Long, end: Long) {
-        val middle = midpoint(start, end)
-        require(firstAt in start..middle - WINDOW_MS && lastEnd in middle + WINDOW_MS..end)
+        val bounds = WindowBounds(start, end)
+        require(firstAt in bounds.first && lastEnd in bounds.last)
         require(firstMs in 0..5000 && lastMs in 0..5000)
     }
 }
 
-private fun midpoint(start: Long, end: Long) = start + (end - start) / 2000 * 1000
+private class WindowBounds(start: Long, end: Long) {
+    private val middle = start + (end - start) / 2000 * 1000
+    val first = start..middle - WINDOW_MS
+    val last = middle + WINDOW_MS..end
+}
 
 private data class Reading(val boundary: Long, val value: Int)
 
@@ -31,7 +35,7 @@ private fun Sample.quietReading(): Int? {
 }
 
 /** A pause, a missing value, a movement or a timestamp gap breaks the window. */
-private fun List<Sample>.window(reverse: Boolean): Reading? {
+private fun List<Sample>.window(allowed: LongRange, reverse: Boolean): Reading? {
     var seconds = 0
     var total = 0L
     var boundary = 0L
@@ -45,7 +49,10 @@ private fun List<Sample>.window(reverse: Boolean): Reading? {
             total = 0
         }
         if (value == null) continue
-        if (seconds == 0) boundary = edge
+        if (seconds == 0) {
+            if (edge !in allowed) continue
+            boundary = edge
+        }
         val used = minOf(s.seconds, WINDOW_SECONDS - seconds)
         total += value.toLong() * used
         seconds += used
@@ -57,10 +64,8 @@ private fun List<Sample>.window(reverse: Boolean): Reading? {
 
 fun List<Sample>.quietHrv(start: Long, end: Long): QuietHrv? {
     if (end - start < 2 * WINDOW_MS) return null
-    val middle = midpoint(start, end)
-    val first = window(false) ?: return null
-    if (first.boundary + WINDOW_MS > middle) return null
-    val last = asReversed().window(true) ?: return null
-    if (last.boundary > end || last.boundary - WINDOW_MS < middle) return null
+    val bounds = WindowBounds(start, end)
+    val first = window(bounds.first, false) ?: return null
+    val last = asReversed().window(bounds.last, true) ?: return null
     return QuietHrv(first.boundary, first.value, last.boundary, last.value)
 }

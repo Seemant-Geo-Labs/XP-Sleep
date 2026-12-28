@@ -27,6 +27,7 @@ class QuietHrvTest {
         val near = first + windows(ten - 5 * MINUTE, 0)
         assertEquals(QuietHrv(start, 47, ten, 0), near.quietHrv(start, ten + 800))
         assertEquals(-47, near.quietHrv(start, ten)?.changeMs)
+        assertNull((first + last).quietHrv(start + 1, end))
         assertNull((first + last).quietHrv(start, end - 1))
         assertNull(near.quietHrv(start, ten - 1))
         assertNull(near.quietHrv(start, end))
@@ -55,6 +56,19 @@ class QuietHrvTest {
             samples[i] = original.copy(estimatedPhase = Phase.QUIET)
             assertEquals(summary, samples.quietHrv(start, end))
         }
+    }
+
+    @Test fun outsideReadingsDoNotHideCompleteWindowsInsideTheRecording() {
+        val before = Sample(start - 30_000, 30, Phase.STILL, rmssd = 5000)
+        val after = Sample(end, 30, Phase.QUIET, rmssd = 0)
+        val extended = listOf(before) + first + last + after
+        assertEquals(summary, extended.quietHrv(start, end))
+        val early = windows(start + 30_000, 80)
+        val delayed = windows(late + 30_000, 5000)
+        val inside = first + early.takeLast(1) + last.take(1) + delayed
+        val expected = QuietHrv(start + 30_000, 50, end, 4506)
+        assertEquals(expected, inside.quietHrv(start + 1, end + 999))
+        expected.checkBounds(start + 1, end + 999)
     }
 
     @Test fun shortReadingsContributeTheirOwnDurationAndCannotCrossTheMidpoint() {
