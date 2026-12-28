@@ -1,0 +1,194 @@
+package com.seemantgeolabs.xpsleep.core
+
+import kotlin.math.*
+
+data class HeartReading(val bpm: Int?, val intervals: List<Int> = emptyList(), val oxygen: Int? = null)
+
+/** Bluetooth SIG Heart Rate Measurement and PLX Continuous/Spot-check Measurement. */
+object BioSignals {
+    private fun ByteArray.u8(i: Int) = this[i].toInt() and 255
+    private fun ByteArray.u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+
+    fun heart(data: ByteArray): HeartReading? {
+        if (data.size < 2) return null
+        val flags = data.u8(0)
+        if (flags and 6 == 4) return null // Sensor reports no skin contact.
+        val wide = flags and 1 != 0
+        if (wide && data.size < 3) return null
+        val bpm = if (wide) data.u16(1) else data.u8(1)
+        if (bpm !in 20..250) return null
+        var index = (if (wide) 3 else 2) + (if (flags and 8 != 0) 2 else 0)
+        if (index > data.size) return null
+        if (flags and 16 == 0) return HeartReading(bpm)
+        if (index == data.size || (data.size - index) % 2 != 0) return null
+        val rr = mutableListOf<Int>()
+        while (index < data.size) {
+            val ms = (data.u16(index) * 1000.0 / 1024).roundToInt()
+            if (ms in 240..3000) rr += ms
+            index += 2
+        }
+        return HeartReading(bpm, rr)
+    }
+
+    private fun sfloat(bits: Int): Int? {
+        val raw = bits and 4095
+        if (raw in 0x7fe..0x802) return null
+        val mantissa = if (raw >= 2048) raw - 4096 else raw
+        val exp = (bits shl 16) shr 28
+        return (mantissa * 10.0.pow(exp)).roundToInt()
+    }
+
+    fun oximeter(data: ByteArray, spotCheck: Boolean = false): HeartReading? {
+        if (data.size < 5 || !reliable(data, spotCheck)) return null
+        val oxygen = sfloat(data.u16(1))?.takeIf { it in 1..100 }
+        val bpm = sfloat(data.u16(3))?.takeIf { it in 20..250 }
+        return if (oxygen == null && bpm == null) null else HeartReading(bpm, oxygen = oxygen)
+    }
+
+    /** Both PLX layouts put status fields after the optional timestamp or fast/slow pairs. */
+    private fun reliable(data: ByteArray, spot: Boolean): Boolean {
+        val flags = data.u8(0)
+        var cursor = 5
+        if (flags and 1 != 0) cursor += if (spot) 7 else 4
+        if (!spot && flags and 2 != 0) cursor += 4
+        val statusFlag = if (spot) 2 else 4
+        if (flags and statusFlag != 0) {
+            // Drop early estimates, stored readings, demonstration/test data, calibration and suspect values.
+            if (cursor + 2 > data.size || data.u16(cursor) and 0xfe40 != 0) return false
+            cursor += 2
+        }
+        if (flags and (statusFlag shl 1) != 0) {
+            // The low 16 bits contain sensor warnings, except bit 0 (display update).
+            if (cursor + 3 > data.size || data.u16(cursor) and 0xfffe != 0) return false
+            cursor += 3
+        }
+        if (flags and (statusFlag shl 2) != 0) cursor += 2
+        return cursor <= data.size
+    }
+
+    fun rmssd(rr: List<Int>): Int? {
+        if (rr.size < 3) return null
+        return sqrt(rr.zipWithNext { a, b -> (b - a).toDouble().pow(2) }.average()).roundToInt()
+    }
+}
+
+data class Echo(val movement: Int?, val snr: Int, val breaths: Int?)
+
+/**
+ * Continuous-wave acoustic motion sensing. Mix 40 ms of microphone PCM to
+ * complex baseband. Reject frames where the carrier does not stand out from
+ * neighboring frequency bins. A static direct speaker path cancels in the
+ * frame-to-frame difference; the residual includes moving reflections.
+ */
+class Sonar(frequency: Int) {
+    companion object {
+        const val RATE = 48_000
+        const val FRAME = 1920
+        const val FPS = RATE / FRAME
+    }
+
+    private class Bin(hz: Int) {
+        private val x = DoubleArray(FRAME) { cos(2 * PI * hz * it / RATE) }
+        val y = DoubleArray(FRAME) { sin(2 * PI * hz * it / RATE) }
+        var i = 0.0
+            private set
+        var q = 0.0
+            private set
+        val magnitude get() = hypot(i, q)
+        fun read(pcm: ShortArray) {
+            var a = 0.0
+            var b = 0.0
+            for (k in 0 until FRAME) {
+                a += pcm[k] * x[k]
+                b += pcm[k] * y[k]
+            }
+            i = 2 * a / FRAME
+            q = 2 * b / FRAME
+        }
+    }
+
+    private val carrier = Bin(frequency)
+    private val lower = Bin(frequency - 250)
+    private val upper = Bin(frequency + 250)
+    private val envelope = DoubleArray(30 * FPS)
+    private var frames = 0
+    private var smooth = 0.0
+    private var breath: Int? = null
+    private var good = false
+    private var prevI = 0.0
+    private var prevQ = 0.0
+
+    fun probe(): ShortArray = ShortArray(FRAME) { (carrier.y[it] * 3276).roundToInt().toShort() }
+
+    fun process(pcm: ShortArray): Echo {
+        require(pcm.size >= FRAME)
+        carrier.read(pcm)
+        lower.read(pcm)
+        upper.read(pcm)
+        val amp = carrier.magnitude
+        val noise = max(1.0, (lower.magnitude + upper.magnitude) / 2)
+        val snr = (20 * log10(max(1.0, amp) / noise)).roundToInt()
+        if (snr < 12 || amp < 8.0 || amp > 31000) {
+            good = false
+            frames = 0
+            smooth = 0.0
+            breath = null
+            return Echo(null, snr, null)
+        }
+        val change = hypot(carrier.i - prevI, carrier.q - prevQ)
+        prevI = carrier.i
+        prevQ = carrier.q
+        val motion = ((change - 2.2 * noise).coerceAtLeast(0.0) / amp * 1100).coerceAtMost(100.0)
+        smooth = if (good) smooth * 0.82 + motion * 0.18 else 0.0
+        good = true
+        envelope[frames % envelope.size] = amp
+        frames++
+        if (frames >= envelope.size && frames % (5 * FPS) == 0) {
+            val series = DoubleArray(envelope.size) { envelope[(it + frames) % envelope.size] }
+            breath = respiration(series, FPS)
+        }
+        return Echo(smooth.roundToInt(), snr, breath)
+    }
+}
+
+/** Require several coherent cycles and reject weak or irregular envelopes. */
+fun respiration(samples: DoubleArray, hz: Int): Int? {
+    if (hz < 2 || samples.size / hz < 20 || samples.any { !it.isFinite() }) return null
+    val prefix = DoubleArray(samples.size + 1)
+    for (i in samples.indices) prefix[i + 1] = prefix[i] + samples[i]
+    fun mean(i: Int, radius: Int): Double {
+        val lo = max(0, i - radius)
+        val hi = min(samples.size, i + radius + 1)
+        return (prefix[hi] - prefix[lo]) / (hi - lo)
+    }
+    val signal = DoubleArray(samples.size) { mean(it, hz / 4) - mean(it, hz * 3) }
+    val rms = sqrt(signal.sumOf { it * it } / signal.size)
+    if (rms < max(0.35, samples.average().absoluteValue * 0.0005)) return null
+    // Inspect shorter cycles as well. A 1.5 s vibration also repeats every 3 s;
+    // treating its second peak as the first would report 20 breaths per minute.
+    val first = max(1, hz / 2)
+    val corr = DoubleArray(hz * 10 + 2)
+    for (lag in first - 1..corr.lastIndex) corr[lag] = correlation(signal, lag)
+    val peak = (2 * hz..10 * hz).maxOf { corr[it] }
+    if (peak < 0.65) return null
+    val minimum = max(0.65, peak * 0.90)
+    val lag = (first..10 * hz).firstOrNull {
+        corr[it] >= minimum && corr[it] > corr[it - 1] && corr[it] >= corr[it + 1]
+    } ?: return null
+    if (lag < 2 * hz) return null
+    return (60.0 * hz / lag).roundToInt()
+}
+
+private fun correlation(signal: DoubleArray, lag: Int): Double {
+    var xy = 0.0
+    var xx = 0.0
+    var yy = 0.0
+    for (i in lag until signal.size) {
+        val a = signal[i]
+        val b = signal[i - lag]
+        xy += a * b
+        xx += a * a
+        yy += b * b
+    }
+    return xy / sqrt(xx * yy).coerceAtLeast(1e-8)
+}

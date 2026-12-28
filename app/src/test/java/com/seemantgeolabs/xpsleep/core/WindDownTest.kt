@@ -1,0 +1,93 @@
+package com.seemantgeolabs.xpsleep.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class WindDownTest {
+    private val mix = mapOf("rain" to 45, "fire" to 30)
+    private val at = 1_795_000_000_000L
+    private val quiet = List(10) { i ->
+        Sample(at + i * 30_000, 30, if (i % 2 == 0) Phase.QUIET else Phase.STILL)
+    }
+    private val end = at + 5 * MINUTE
+
+    @Test fun savedMixesRoundTripAndDoNotOverwritePresetsOrOtherNames() {
+        val first = WindDown(fadeOnRest = true).save("  Cabin ", mix + ("brown" to 0))
+        assertEquals(mapOf("Cabin" to mix), first.saved)
+        assertTrue(first.fadeOnRest)
+        val prefs = Preferences(windDown = first)
+        assertEquals(prefs, json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked())
+        assertEquals(WindDown(), json.decodeFromString<Preferences>("{}").windDown)
+        assertEquals(WindDown(fadeOnRest = true), first.remove("Cabin"))
+        assertEquals(first, first.remove("Unused"))
+        assertThrows(IllegalArgumentException::class.java) { first.save(" cabin ", mix) }
+        for ((name, preset) in soundPresets) {
+            preset.checkedMix()
+            assertThrows(IllegalArgumentException::class.java) { first.save(name.uppercase(), mix) }
+        }
+    }
+
+    @Test fun rejectInvalidOrAmbiguousSavedNamesAndLevelsOnImport() {
+        val names = listOf("", " ", "x".repeat(41), "No\nline", " A", "A ", "A\u0000B")
+        for (name in names) invalid { WindDown(mapOf(name to mix)).checked() }
+        invalid { WindDown(mapOf("Day" to mix, "day" to mix)).checked() }
+        WindDown().save("y".repeat(40), mapOf("pink" to 100, "fan" to 1)).checked()
+        val levels = listOf(emptyMap(), mapOf("pink" to 0), mapOf("beat" to -1), mapOf("fire" to 101), mapOf("bad" to 45))
+        for (level in levels) {
+            invalid { WindDown().save("Rain", level) }
+            invalid { Preferences(windDown = WindDown(mapOf("Test" to level))).checked() }
+        }
+        val full = WindDown((1..12).associate { it.toString() to mix })
+        full.checked()
+        invalid { full.save("Another", mix) }
+    }
+
+    @Test fun timedAndUnboundedPlaybackFollowElapsedTimeAndFadeForThirtySeconds() {
+        val unlimited = PlaybackTimer.start(5000, 0, false)
+        assertEquals(0L, unlimited.end)
+        assertEquals(1f, unlimited.volume(20 * DAY), 0f)
+        assertNull(unlimited.fade(5 * MINUTE + 5000, end, quiet))
+        val long = PlaybackTimer.start(5000, 720, true)
+        assertEquals(5000L, long.start)
+        assertEquals(5000L + 720 * MINUTE, long.end)
+        assertFalse(long.fading)
+        assertTrue(long.fadeOnRest)
+        for ((remaining, expected) in listOf(60_000 to 1f, 30_000 to 1f, 15_000 to 0.5f, 0 to 0f, -1 to 0f))
+            assertEquals(expected, long.volume(long.end - remaining), 0f)
+        invalid { PlaybackTimer.start(0, -1, false) }
+        invalid { PlaybackTimer.start(0, 721, false) }
+    }
+
+    @Test fun earlyFadeRequiresBothFiveMinutesOfPlaybackAndFiveQuietMinutes() {
+        for (minutes in listOf(0, 10, 720)) {
+            val timer = PlaybackTimer.start(0, minutes, true)
+            val time = 5 * MINUTE
+            assertNull(timer.fade(time - 1, end, quiet))
+            assertNull(timer.fade(time, end, quiet.drop(1)))
+            assertNull(timer.fade(time, end + 5001, quiet))
+            assertNull(timer.fade(time, end, emptyList()))
+            assertNull(timer.fade(time, end, quiet.take(4) + quiet.drop(5)))
+            for (phase in listOf(Phase.UNKNOWN, Phase.PAUSED, Phase.AWAKE, Phase.MOVING)) {
+                val interrupted = quiet.toMutableList()
+                interrupted[3] = interrupted[3].copy(phase = phase)
+                assertNull(timer.fade(time, end, interrupted))
+            }
+            val fading = requireNotNull(timer.fade(time, end, quiet))
+            assertEquals(330_000L, fading.end)
+            assertTrue(fading.fading)
+            assertEquals(0.25f, fading.volume(322_500L), 0.0f)
+            assertNull(fading.fade(time, end, quiet))
+        }
+    }
+
+    @Test fun fadingOnRestNeverExtendsTheTimerOrAnExistingFade() {
+        val timer = PlaybackTimer.start(0, 6, true)
+        assertEquals(359_999L, timer.fade(329_999, end, quiet)?.end)
+        assertNull(timer.fade(330_000, end, quiet))
+        assertNull(timer.fade(360_000, end, quiet))
+        assertNull(timer.fade(380_000, end, quiet))
+        assertNull(timer.copy(fading = true).fade(300_000, end, quiet))
+    }
+
+    private fun invalid(test: () -> Unit) = assertThrows(IllegalArgumentException::class.java, test)
+}

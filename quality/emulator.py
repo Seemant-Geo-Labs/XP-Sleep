@@ -1,0 +1,209 @@
+"""Install and run instrumented tests on an explicitly selected, disposable AVD."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from shards import Shards, test_count, validate_execution
+
+PACKAGE = "com.seemantgeolabs.xpsleep"
+ROOT = Path(__file__).resolve().parents[1]
+APKS = ROOT / "app/build/outputs/apk"
+APP = APKS / "debug/app-debug.apk"
+TEST = APKS / "androidTest/debug/app-debug-androidTest.apk"
+SUPPLEMENT = ROOT / "build/device-coverage"
+
+
+def adb_path() -> str:
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    root = Path(sdk) if sdk else Path.home() / "AppData/Local/Android/Sdk"
+    return shutil.which("adb") or str(root / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
+
+
+def emulator(serial: str, *, only: bool = False) -> list[str]:
+    if not re.fullmatch(r"emulator-\d+", serial):
+        raise ValueError("Specify the serial of a disposable test emulator.")
+    adb = adb_path()
+    devices = subprocess.check_output([adb, "devices"], text=True)
+    connected = re.findall(r"^(emulator-\d+)\s+device", devices, re.MULTILINE)
+    if serial not in connected:
+        raise ValueError(f"{serial} is unavailable.")
+    if only and connected != [serial]:
+        raise ValueError("Run only the selected test emulator during the Bluetooth test.")
+    target = [adb, "-s", serial]
+    if subprocess.check_output(target + ["shell", "getprop", "ro.kernel.qemu"], text=True).strip() != "1":
+        raise ValueError("The target must be an emulator.")
+    return target
+
+
+def install(target: list[str]) -> None:
+    for apk in (APP, TEST):
+        subprocess.run(target + ["install", "-r", str(apk)], check=True)
+
+
+def volume(target: list[str], stream: str) -> int:
+    cmd = target + ["shell", "cmd", "media_session", "volume", "--stream", stream, "--get"]
+    level = re.search(r"volume is (\d+) in range", subprocess.check_output(cmd, text=True))
+    if level is None:
+        raise RuntimeError(f"Could not read volume for Android stream {stream}.")
+    return int(level[1])
+
+
+def set_volume(target: list[str], stream: str, level: int) -> None:
+    # Some Android images return success even when the media_session change was rejected.
+    for command in (["audio", "set-volume", stream], ["media_session", "volume", "--stream", stream, "--set"]):
+        subprocess.run(target + ["shell", "cmd", *command, str(level)], check=False, stdout=subprocess.DEVNULL)
+        if volume(target, stream) == level:
+            return
+    raise RuntimeError(f"Could not set Android stream {stream} to {level}.")
+
+
+@contextmanager
+def quiet_audio(target: list[str], requested: bool) -> Iterator[None]:
+    """Limit each stream and verify its original level after the test, including on failure."""
+    original: dict[str, int] = {}
+    try:
+        if requested:
+            for stream in ("3", "4"):
+                original[stream] = volume(target, stream)
+                if original[stream] > 1:
+                    set_volume(target, stream, 1)
+        yield
+    finally:
+        failures: dict[str, int] = {}
+        for stream, level in original.items():
+            try:
+                if volume(target, stream) != level:
+                    set_volume(target, stream, level)
+            except (RuntimeError, subprocess.CalledProcessError):
+                failures[stream] = level
+        if failures:
+            raise RuntimeError(f"Restore Android stream volumes manually: {failures}")
+
+
+def apk_id(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def coverage_file(identity: str, supplement: str) -> Path:
+    primary = ROOT / "build/device.ec"
+    stamp = SUPPLEMENT / "apk.sha256"
+    if supplement:
+        if not primary.is_file() or not stamp.is_file() or stamp.read_text("ascii") != identity:
+            raise ValueError("Run the full coverage suite with these APKs before adding device variants.")
+        return SUPPLEMENT / f"{supplement}.ec"
+    SUPPLEMENT.mkdir(parents=True, exist_ok=True)
+    # Retire the previous primary before recording a new APK fingerprint.
+    primary.unlink(missing_ok=True)
+    for extra in SUPPLEMENT.glob("*.ec"):
+        extra.unlink()
+    stamp.write_text(identity, encoding="ascii")
+    return primary
+
+
+def test_args(classes: str, profile: str) -> list[str]:
+    args: list[str] = []
+    if profile:
+        args += ["-e", "virtualBle", profile]
+    if classes:
+        if not re.fullmatch(r"\w+(?:#\w+)?(?:,\w+(?:#\w+)?)*", classes):
+            raise ValueError("Use comma-separated test class names with optional #method names.")
+        args += ["-e", "class", ",".join(f"{PACKAGE}.{name}" for name in classes.split(","))]
+    return args
+
+
+def instrument(target: list[str], options: list[str], log: Path, identity: str) -> bytes:
+    args = target + ["shell", "am", "instrument", "-w", *options]
+    if identity:
+        subprocess.run(target + ["shell", "run-as", PACKAGE, "rm", "-f", "files/coverage.ec"], check=True)
+        args += ["-e", "coverage", "true"]
+    result = subprocess.run(args + [f"{PACKAGE}.test/androidx.test.runner.AndroidJUnitRunner"],
+                            check=False, capture_output=True, timeout=150 if "virtualBle" in options else 3600)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(result.stdout + result.stderr)
+    messages = log.read_text(encoding="utf-8", errors="replace")
+    print(messages, flush=True)
+    if result.returncode or not test_count(messages):
+        raise RuntimeError(f"Device verification failed. See {log}.")
+    if not identity:
+        return b""
+    if apk_id(APP) != identity:
+        raise RuntimeError("The debug APK changed while the tests were running. Rerun the coverage suite.")
+    raw = subprocess.check_output(target + ["exec-out", "run-as", PACKAGE, "cat", "files/coverage.ec"])
+    validate_execution(raw)
+    return raw
+
+
+def run_tests(target: list[str], classes: str, coverage: bool, supplement: str = "", profile: str = "") -> None:
+    if supplement and (supplement.lower().startswith("shard-") or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", supplement)):
+        raise ValueError("Specify a simple name for the additional device run. Names starting with shard- are reserved.")
+    options = test_args(classes, profile)
+    identity = apk_id(APP) if coverage else ""
+    destination = coverage_file(identity, supplement) if coverage else None
+    if destination and supplement:
+        # A failed test process must never leave last run's execution data in the report.
+        destination.unlink(missing_ok=True)
+    log = ROOT / "build/reports" / (f"device-{supplement}.txt" if supplement else "device.txt")
+    raw = instrument(target, options, log, identity)
+    if destination:
+        destination.write_bytes(raw)
+
+
+def run_shards(target: list[str], count: int, resume: bool) -> None:
+    identity, tests = apk_id(APP), apk_id(TEST)
+    device = subprocess.check_output(target + ["shell", "getprop", "ro.build.fingerprint"], text=True).strip()
+    shards = Shards(ROOT / "build/device-shards", count)
+    shards.start(f"{identity}\n{tests}\n{target[-1]}\n{device}", resume)
+    primary = coverage_file(identity, "")
+    for index in range(count):
+        print(f"Android test shard {index + 1}/{count}", flush=True)
+        if shards.completed(index):
+            print("Using the completed run with matching APKs.", flush=True)
+            continue
+        raw = instrument(target, shards.options(index), shards.log(index), identity)
+        shards.record(index, raw)
+    if tests != apk_id(TEST) or identity != apk_id(APP):
+        raise RuntimeError("An APK changed during the suite. Rebuild and run all shards again.")
+    total = shards.publish(primary, SUPPLEMENT, ROOT / "build/reports/device.txt")
+    print(f"{total} Android tests passed across {count} shards.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--avd", required=True, help="Exact AVD name to verify before installing")
+    parser.add_argument("--classes", default="")
+    parser.add_argument("--coverage", action="store_true")
+    parser.add_argument("--supplement", default="", help="Name a separate test log or append matching coverage")
+    parser.add_argument("--shards", type=int, choices=range(2, 33), metavar="N", help="Split the full coverage run into 2–32 processes")
+    parser.add_argument("--resume", action="store_true", help="Keep successful shards from the same device and APKs")
+    parser.add_argument("--quiet-audio", action="store_true", help="Temporarily limit alarm and media volume to 1")
+    args = parser.parse_args()
+    if args.resume and not args.shards:
+        parser.error("--resume requires --shards")
+    if args.shards and (not args.coverage or args.classes or args.supplement):
+        parser.error("Use --shards with --coverage for the full suite only.")
+    if args.classes and args.coverage and not args.supplement:
+        parser.error("Use --supplement NAME for a partial coverage run.")
+    target = emulator(args.serial)
+    name = subprocess.check_output(target + ["shell", "getprop", "ro.boot.qemu.avd_name"], text=True).strip()
+    if not name or name != args.avd:
+        raise ValueError(f"Expected {args.avd}, found {name!r}. No tests were run.")
+    install(target)
+    with quiet_audio(target, args.quiet_audio):
+        if args.shards:
+            run_shards(target, args.shards, args.resume)
+        else:
+            run_tests(target, args.classes, args.coverage, args.supplement)
+
+
+if __name__ == "__main__":
+    main()

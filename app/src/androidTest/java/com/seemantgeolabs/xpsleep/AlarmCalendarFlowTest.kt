@@ -1,0 +1,141 @@
+package com.seemantgeolabs.xpsleep
+
+import android.app.AlarmManager
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.ui.stamp
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+
+@RunWith(AndroidJUnit4::class)
+class AlarmCalendarFlowTest : TrackingFixture() {
+    private val system get() = context.getSystemService(AlarmManager::class.java)
+
+    @Test fun rotatingWeeksAreSavedAndSwitchingToShiftWorkClearsTheWeeklyRule() {
+        val today = LocalDate.now()
+        shortcut("add_alarm")
+        waitFor("New alarm")
+        ui.onNodeWithText("Alarm name").performTextInput("Studio")
+        tap("Weekdays")
+        tap("Which weeks")
+        tap("Odd weeks")
+        ui.onNode(hasText("This is ISO week", substring = true)).assertExists()
+        tap("Even weeks")
+        tap("Every other week")
+        waitFor("First active week")
+        ui.activityRule.scenario.recreate()
+        waitFor("First active week")
+        ui.onNodeWithText("Save alarm").performClick()
+        val label = "Studio · Weekdays · Every other week"
+        waitFor(label)
+        val saved = clock.book.alarms.single()
+        assertEquals(AlarmWeeks.ALTERNATE, saved.repeat.weeks)
+        assertEquals(today.toEpochDay(), saved.repeat.firstWeek)
+        assertEquals(saved.next(now()), system.nextAlarmClock?.triggerTime)
+        ui.onNodeWithText(label).performScrollTo().performClick()
+        tap("Shift cycle")
+        waitFor("First workday")
+        ui.onNodeWithText("Which weeks").assertDoesNotExist()
+        ui.onNodeWithText("Save alarm").performClick()
+        waitFor("Studio · 2 on, 2 off")
+        val shift = clock.book.alarms.single()
+        assertEquals(RepeatRule(firstShift = today.toEpochDay()), shift.repeat)
+        assertEquals(shift.next(now()), system.nextAlarmClock?.triggerTime)
+        ui.onNodeWithText("Studio · 2 on, 2 off").performScrollTo().performClick()
+        tap("Weekends")
+        tap("Which weeks")
+        tap("Odd weeks")
+        tap("Once")
+        ui.onNodeWithText("Which weeks").assertDoesNotExist()
+        ui.onNodeWithText("Save alarm").performClick()
+        ui.waitUntil(5000) { clock.book.alarms.single().days == 0 }
+        assertEquals(RepeatRule(), clock.book.alarms.single().repeat)
+    }
+
+    @Test fun skippingOneDayReschedulesAndroidAndResetRestoresTheOriginalTime() {
+        val first = LocalDate.now().plusDays(1)
+        val second = first.plusDays(1)
+        val alarm = Alarm(days = 127, title = "Early shift", smartMin = 0,
+            repeat = RepeatRule(resumeDay = first.toEpochDay()))
+        clock.schedule(alarm)
+        shortcut("alarms")
+        waitFor("Next 7 days")
+        ui.onNodeWithText("Next 7 days").performClick()
+        waitFor("No alarm")
+        assertEquals(first.at(420), system.nextAlarmClock?.triggerTime)
+        val slot = hasText(" · Early shift", substring = true) and hasClickAction()
+        ui.onAllNodes(slot).onFirst().performScrollTo().performClick()
+        waitFor("Skip this date")
+        ui.activityRule.scenario.recreate()
+        waitFor("Skip this date")
+        ui.onNodeWithText("Skip this date").performClick()
+        waitFor("Skipped")
+        ui.waitUntil(5000) { system.nextAlarmClock?.triggerTime == second.at(420) }
+        val saved = clock.book.alarms.single()
+        assertEquals(mapOf(first.toEpochDay() to null), saved.repeat.exceptions)
+        assertEquals(second.at(420), clock.book.planned?.at)
+        ui.onNodeWithText("Skipped").performScrollTo().performClick()
+        waitFor("Use usual schedule")
+        ui.onNodeWithText("Use usual schedule").performClick()
+        ui.waitUntil(5000) { system.nextAlarmClock?.triggerTime == first.at(420) }
+        assertEquals(alarm, clock.book.alarms.single())
+        ui.onNodeWithText("Skipped").assertDoesNotExist()
+    }
+
+    @Test fun changesInTheEditorWaitForSaveAndSurviveRotation() {
+        val first = LocalDate.now().plusDays(1)
+        val alarm = Alarm(title = "Studio day", days = 127, repeat = RepeatRule(resumeDay = first.toEpochDay()))
+        val edited = alarm.changeDate(first, 510, now())
+        clock.schedule(edited)
+        shortcut("alarms")
+        waitFor("Studio day · Every day")
+        ui.onNodeWithText("Studio day · Every day").performClick()
+        tap("Date exceptions")
+        waitFor("Choose a date")
+        val label = "Remove change for ${first.format(stamp("MMM d"))}"
+        ui.onNodeWithContentDescription(label).performScrollTo().performClick()
+        ui.activityRule.scenario.recreate()
+        waitFor("Choose a date")
+        ui.onNodeWithContentDescription(label).assertDoesNotExist()
+        assertEquals(edited, clock.book.alarms.single())
+        assertEquals(first.at(510), system.nextAlarmClock?.triggerTime)
+        ui.onNodeWithText("Save alarm").performClick()
+        waitFor("Studio day · Every day")
+        assertEquals(alarm, clock.book.alarms.single())
+        assertEquals(first.at(420), system.nextAlarmClock?.triggerTime)
+    }
+
+    @Test fun anOpenDraftCannotRearmAConsumedAlarmOrReviveARemovedOne() {
+        val original = Alarm(days = 127, title = "Harbor", minute = (now() + 3 * HOUR).local().toLocalTime().minutes())
+        clock.schedule(original)
+        shortcut("alarms")
+        val label = "Harbor · Every day"
+        waitFor(label)
+        ui.onNodeWithText(label).performClick()
+        ui.onNodeWithText("Alarm name").performTextReplacement("Draft")
+        ui.activityRule.scenario.recreate()
+        val first = requireNotNull(clock.book.planned).at
+        val changed = requireNotNull(original.consumed(first))
+        clock.schedule(changed)
+        waitFor("Go back")
+        ui.onNodeWithText("Save alarm").assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        waitFor("Go back")
+        ui.onNodeWithText("Go back").performClick()
+        waitFor(label)
+        assertEquals(changed, clock.book.alarms.single())
+        assertTrue(requireNotNull(system.nextAlarmClock).triggerTime > first)
+        ui.onNodeWithText(label).performClick()
+        tap("Delete alarm")
+        waitFor("Delete")
+        clock.remove(original.id)
+        waitFor("Go back")
+        ui.onNodeWithText("Delete").assertDoesNotExist()
+        ui.onNodeWithText("Save alarm").assertDoesNotExist()
+        assertTrue(clock.book.alarms.isEmpty())
+        assertNull(system.nextAlarmClock)
+    }
+}

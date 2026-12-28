@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">XP-Sleep</string>
+    <string name="shortcut_add_alarm">Add alarm</string>
+    <string name="shortcut_nap">Nap timer</string>
+    <string name="shortcut_sounds">Wind down</string>
+    <string name="shortcut_journal">Journal</string>
+    <string name="widget_next">Next alarm</string>
+    <string name="widget_set_alarm">Set alarm</string>
+    <string name="widget_track">Start sleep tracking</string>
+    <string name="widget_timer">Start sleep timer</string>
+    <string name="widget_active">View tracking</string>
+    <string name="widget_paused">Tracking paused</string>
+    <string name="widget_waiting">Waiting for screen off</string>
+    <string name="widget_timer_active">View sleep timer</string>
+    <string name="widget_timer_paused">Sleep timer paused</string>
+    <string name="widget_starting">Starting session</string>
+    <string name="widget_recover">Review session</string>
+    <string name="widget_denied">Check alarm access</string>
+    <string name="tile_open">Open Sleep</string>
+    <color name="sky">#101C33</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sky</item>
+        <item name="android:colorAccent">#9EE5D8</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

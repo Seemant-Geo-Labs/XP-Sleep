@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add_alarm" android:shortcutShortLabel="@string/shortcut_add_alarm"
+        android:icon="@mipmap/ic_xp_sleep">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.seemantgeolabs.xpsleep"
+            android:targetClass="com.seemantgeolabs.xpsleep.MainActivity">
+            <extra android:name="page" android:value="add_alarm" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="nap" android:shortcutShortLabel="@string/shortcut_nap"
+        android:icon="@mipmap/ic_xp_sleep">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.seemantgeolabs.xpsleep"
+            android:targetClass="com.seemantgeolabs.xpsleep.MainActivity">
+            <extra android:name="page" android:value="nap" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="wind_down" android:shortcutShortLabel="@string/shortcut_sounds"
+        android:icon="@mipmap/ic_xp_sleep">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.seemantgeolabs.xpsleep"
+            android:targetClass="com.seemantgeolabs.xpsleep.MainActivity">
+            <extra android:name="page" android:value="sounds" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="journal" android:shortcutShortLabel="@string/shortcut_journal"
+        android:icon="@mipmap/ic_xp_sleep">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.seemantgeolabs.xpsleep"
+            android:targetClass="com.seemantgeolabs.xpsleep.MainActivity">
+            <extra android:name="page" android:value="journal" />
+        </intent>
+    </shortcut>
+</shortcuts>

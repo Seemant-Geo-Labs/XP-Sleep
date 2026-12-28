@@ -1,0 +1,242 @@
+package com.seemantgeolabs.xpsleep.alarms
+
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.os.*
+import androidx.annotation.MainThread
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.seemantgeolabs.xpsleep.audio.Player
+import com.seemantgeolabs.xpsleep.audio.SoundService
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.platform.*
+import com.seemantgeolabs.xpsleep.tracking.TrackingService
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+@Suppress("DEPRECATION")
+fun Context.vibrator(): Vibrator = if (Build.VERSION.SDK_INT >= 31)
+    getSystemService(VibratorManager::class.java).defaultVibrator else getSystemService(Vibrator::class.java)
+
+class AlarmService : Service() {
+    companion object {
+        private const val SNOOZE = "snooze"
+        private const val DISMISS = "dismiss"
+        private val current = MutableStateFlow<Ring?>(null)
+        val active = current.asStateFlow()
+        private val lowered = MutableStateFlow<TaskVolume?>(null)
+        internal val taskVolume = lowered.asStateFlow()
+
+        @MainThread
+        internal fun lowerSound(ring: Ring, clock: Timebase) {
+            if (ring != current.value || lowered.value != null) return
+            lowered.value = ring.lowerForTask(clock, SystemClock.elapsedRealtime())
+        }
+
+        // Android ignores extras when comparing pending intents. Even the same alarm and
+        // deadline can ring again, so each action also has a distinct occurrence category.
+        private fun response(context: Context, ring: Ring, action: String) =
+            Intent(context, AlarmService::class.java).setAction(action).addCategory(ring.occurrence)
+                .putExtra("occurrence", ring.occurrence).putExtra("deadline", ring.due.at)
+
+        fun respond(context: Context, ring: Ring, snooze: Boolean, minutes: Int? = null) {
+            val intent = response(context, ring, if (snooze) SNOOZE else DISMISS)
+            context.startService(intent.putExtra("minutes", minutes ?: 0))
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val clock by lazy { AlarmClock.get(this) }
+    private var task: Job? = null
+    private var music: Player? = null
+    private var backup: Ringtone? = null
+    private var flip: FlipListener? = null
+    private var ringing: Ring?
+        get() = current.value
+        set(value) { current.value = value }
+    private var lock: PowerManager.WakeLock? = null
+
+    override fun onCreate() { super.onCreate(); channels() }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) clock.recoverPlayback()
+        if (intent?.action == SNOOZE || intent?.action == DISMISS) {
+            resolve(intent)
+        }
+        next()
+        return if (ringing == null) START_NOT_STICKY else START_STICKY
+    }
+
+    private fun next() {
+        val ring = clock.book.ringing.firstOrNull()
+        if (ring == null) {
+            silence()
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        if (ringing?.occurrence == ring.occurrence) return
+        silence()
+        val show = PendingIntent.getActivity(this, 1, Intent(this, AlarmActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PI_FLAGS)
+        val notification = alarmNotification(ring, show)
+        if (!promote(notification)) {
+            alarmBlocked()
+            stopSelf()
+            return
+        }
+        ringing = ring
+        notifications().cancel(BLOCKED_ID)
+        lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "XP-Sleep:alarm")
+            .apply { acquire(31 * MINUTE) }
+        if (unlocked()) {
+            SoundService.stop(this)
+            record(ring, EventType.ALARM)
+        }
+        watch(ring)
+    }
+
+    // Android 15+ can still attribute the first alarm after boot to BOOT_COMPLETED.
+    // The exact-alarm service type also covers vibration-only alarms.
+    private fun promote(notification: Notification): Boolean {
+        val type = when {
+            Build.VERSION.SDK_INT >= 34 && clock.exact -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
+            Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            else -> 0
+        }
+        return try {
+            ServiceCompat.startForeground(this, RING_ID, notification, type)
+            true
+        } catch (_: IllegalStateException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun alarmNotification(ring: Ring, show: PendingIntent): Notification {
+        val due = ring.deadlineAt(timebase())
+        val alarm = due.alarm
+        fun action(name: String) = PendingIntent.getService(this, name.hashCode(), response(this, ring, name), PI_FLAGS)
+        val label = when {
+            ring.smart -> "Smart wake-up · movement detected"
+            alarm.challenge != Challenge.NONE -> "Tap to complete the wake-up task"
+            else -> "Time to wake up"
+        }
+        val name = if (clock.book.privacyScreen) "XP-Sleep alarm" else alarm.label
+        val note = notice(WAKE, name, label).setOngoing(true).setAutoCancel(false).setWhen(ring.started).setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(show).setFullScreenIntent(show, true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        val minutes = minOf(alarm.snoozeLimit(now(), due.at), alarm.snoozeLength)
+        if (minutes > 0 && clock.exact) note.addAction(0, "Snooze $minutes min", action(SNOOZE))
+        if ((alarm.challenge == Challenge.NONE && !alarm.options.hold) || alarm.kind == AlarmKind.TEST)
+            note.addAction(0, "Dismiss", action(DISMISS))
+        else note.addAction(0, "Open task", show)
+        return note.build()
+    }
+
+    private fun play(ring: Ring, alarm: Alarm, elapsed: Long): Player {
+        val audio = Player(this, alarm) {
+            scope.launch {
+                if (ringing?.occurrence == ring.occurrence) {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    backup = runCatching { RingtoneManager.getRingtone(this@AlarmService, uri)?.apply { play() } }.getOrNull()
+                }
+            }
+        }
+        music = audio
+        val remaining = lowered.value?.remaining(ring, SystemClock.elapsedRealtime()) ?: 0L
+        audio.gain(alarm.taskGain(elapsed, remaining))
+        audio.play()
+        return audio
+    }
+
+    private suspend fun vibrate(alarm: Alarm, elapsed: Long) {
+        delay(alarm.delayVibration - elapsed)
+        val effect = VibrationEffect.createWaveform(alarm.options.vibration.waveform(), 0)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                val attributes = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build()
+                vibrator().vibrate(effect, attributes)
+            } else {
+                val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                vibrator().vibrate(effect, attributes)
+            }
+        }
+    }
+
+    private fun watch(ring: Ring) {
+        val current = timebase()
+        val due = ring.deadlineAt(current)
+        val alarm = due.alarm
+        if (alarm.options.flip && alarm.snoozeLimit(now(), due.at) > 0 && clock.exact)
+            flip = FlipListener(this) { respond(this, ring, true) }
+        val elapsed = (SystemClock.elapsedRealtime() - ring.startElapsed(current)).coerceIn(0, alarm.ringDuration - 1000)
+        val start = SystemClock.elapsedRealtime() - elapsed
+        task = scope.launch {
+            if (alarm.vibrate) launch { vibrate(alarm, elapsed) }
+            delay(alarm.delaySound - elapsed)
+            ringUntilTimeout(ring, start)
+            if (isActive) {
+                val result = clock.timeout(ring)
+                if (result != RingTimeout.STALE) record(ring, EventType.TIMEOUT)
+                val label = if (clock.book.privacyScreen) "Open XP-Sleep for details." else alarm.label
+                if (result == RingTimeout.MISSED && alarm.kind != AlarmKind.TEST) post(207, notice(INFO, "Missed alarm", label)
+                    .setContentIntent(openApp("alarms")).setAutoCancel(true).build())
+                next()
+            }
+        }
+    }
+
+    private suspend fun ringUntilTimeout(ring: Ring, start: Long) {
+        val alarm = ring.due.alarm.copy(tone = ring.playbackTone())
+        val audio = play(ring, alarm, SystemClock.elapsedRealtime() - start)
+        while (currentCoroutineContext().isActive && SystemClock.elapsedRealtime() - start < alarm.ringDuration) {
+            val elapsed = SystemClock.elapsedRealtime()
+            val age = elapsed - start
+            val remaining = lowered.value?.remaining(ring, elapsed) ?: 0L
+            audio.gain(alarm.taskGain(age, remaining))
+            val interval = if (age < alarm.delaySound + alarm.fadeMillis) 200L else 1000L
+            val next = if (remaining > 0) minOf(interval, remaining) else interval
+            delay(minOf(next, alarm.ringDuration - age))
+        }
+    }
+
+    private fun resolve(intent: Intent) {
+        val snooze = intent.action == SNOOZE
+        val minutes = intent.getIntExtra("minutes", 0).takeIf { it in 1..60 }
+        val occurrence = intent.getStringExtra("occurrence") ?: return
+        val response = clock.resolve(occurrence, intent.getLongExtra("deadline", 0), snooze, minutes) ?: return
+        record(response.ring, if (snooze) EventType.SNOOZE else EventType.DISMISS, response.snoozeMinutes)
+    }
+
+    private fun record(ring: Ring, type: EventType, minutes: Int? = null) {
+        if (ring.due.alarm.kind == AlarmKind.TEST || !unlocked()) return
+        // A stopped tracking service must never interrupt ringing or dismissal.
+        runCatching { TrackingService.record(this, type, ring.wakeMark(type, minutes), ring.due.alarm.options.stopOnDismiss) }
+    }
+
+    private fun silence() {
+        ringing = null
+        lowered.value = null
+        flip?.close()
+        flip = null
+        task?.cancel()
+        music?.close()
+        music = null
+        backup?.stop()
+        backup = null
+        vibrator().cancel()
+        if (lock?.isHeld == true) lock?.release()
+        lock = null
+    }
+
+    override fun onDestroy() { silence(); scope.cancel(); super.onDestroy() }
+    override fun onBind(intent: Intent?): IBinder? = null
+}

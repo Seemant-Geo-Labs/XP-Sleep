@@ -1,0 +1,295 @@
+package com.seemantgeolabs.xpsleep.tracking
+
+import android.content.Context
+import android.os.storage.StorageManager
+import com.seemantgeolabs.xpsleep.alarms.AlarmClock
+import com.seemantgeolabs.xpsleep.audio.SoundService
+import com.seemantgeolabs.xpsleep.audio.playCue
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.data.Checkpoint
+import com.seemantgeolabs.xpsleep.data.SleepStore
+import com.seemantgeolabs.xpsleep.platform.read
+import com.seemantgeolabs.xpsleep.sensors.SensorFactory
+import com.seemantgeolabs.xpsleep.sensors.SensorHub
+import com.seemantgeolabs.xpsleep.sensors.SensorSource
+import com.seemantgeolabs.xpsleep.sensors.Signals
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.io.Closeable
+import kotlin.math.min
+
+data class Live(
+    val running: Running? = null,
+    val signals: Signals = Signals(),
+    val recent: List<Sample> = emptyList(),
+    val markers: List<Event> = emptyList(),
+    val clipCount: Int = 0,
+    val error: String? = null,
+    val finishedId: String? = null,
+    val starting: Boolean = false,
+    val battery: Battery? = null,
+    val waiting: BedtimeWindow? = null,
+)
+
+/** Accessed on the tracking service's serial IO dispatcher. */
+internal class Tracker(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    checkpoint: Checkpoint,
+    private val allowMic: Boolean,
+    private val factory: SensorFactory = SensorFactory { prefs, time, detection ->
+        SensorHub(context, prefs, time, event = detection)
+    },
+) : Closeable {
+    private val store = SleepStore.get(context)
+    private val alarms = AlarmClock.get(context)
+    private val samples = checkpoint.samples.toMutableList()
+    private val events = checkpoint.events.toMutableList()
+    private var cursor = checkpoint.lastTime
+    private val markers = AwakeMarkers(checkpoint.run.prefs, events)
+    private var lastUnlock = events.lastOrNull { it.type == EventType.UNLOCK }?.at
+    private var cueJob: Job? = null
+    private var hub: SensorSource? = null
+    private var clipCount = events.count { it.clip != null }
+    private var generation = 0
+    private var error: String? = null
+    private var battery: Battery? = null
+    var run = checkpoint.run
+        private set
+    private val clock = requireNotNull(run.clock)
+
+    fun time() = clock.read()
+
+    fun rejectCountdown(): Live {
+        error = "Tracking already started. No new alarm was set."
+        return tick(time())
+    }
+
+    private fun checkClock(at: Long) {
+        val shift = run.clockChange(at, now()) ?: return
+        val delta = shift - run.clockShift
+        run = run.copy(clockShift = shift)
+        val direction = if (delta < 0) "back" else "forward"
+        val seconds = kotlin.math.abs(delta) / 1000
+        mark(EventType.CLOCK, at, "Moved $direction $seconds s. The timeline uses the original clock.")
+    }
+
+    fun start(resuming: Boolean, reading: Battery? = null) {
+        battery = reading
+        if (resuming) {
+            val at = time().coerceAtLeast(cursor)
+            if (run.needsSensors && at - cursor > 5000) mark(EventType.GAP, at)
+            store.append(run)
+            cursor = if (run.paused) pausedCursor() else at
+        } else add(Event(run.start, EventType.START, battery = battery))
+        updateBattery(reading, starting = true)
+        connect()
+    }
+
+    private fun pausedCursor(): Long {
+        val pause = events.lastOrNull { it.type == EventType.PAUSE }?.at ?: return cursor
+        val last = samples.lastOrNull()?.let { it.at + it.seconds * 1000 } ?: run.start
+        return maxOf(pause, last)
+    }
+
+    fun updateBattery(reading: Battery?, starting: Boolean = false) {
+        battery = reading
+        val save = run.conserve(reading)
+        if (save == run.savingPower) return
+        val at = time().coerceAtLeast(cursor)
+        if (save) {
+            if (!starting) flush(at, force = true)
+            disconnect()
+        } else if (!run.paused) cursor = at
+        run = run.copy(savingPower = save)
+        val reason = if (save) "Low battery. Power saving started." else "Power saving ended."
+        add(Event(at, EventType.POWER, reason, battery = battery))
+        if (!save && !starting) connect()
+    }
+
+    private fun connect() {
+        if (!run.needsSensors) return
+        val safe = if (allowMic) run.prefs else run.prefs.copy(noise = false, clips = false, nudge = false, sonar = false)
+        val token = ++generation
+        val sensors = factory.create(safe, ::time) { event, audio ->
+            scope.launch {
+                try {
+                    if (generation == token && safe.noise) sound(event, audio?.takeIf { safe.clips })
+                } catch (_: Exception) {
+                    error = "Couldn’t save a sound. Check free space."
+                } finally { audio?.fill(0) }
+            }
+        }
+        hub = sensors
+        sensors.start()
+        if (run.prefs.usesMic && !allowMic) sensors.window.micStatus = "Microphone off for this session"
+    }
+
+    private fun disconnect() {
+        cueJob?.cancel()
+        cueJob = null
+        generation++
+        hub?.close()
+        hub = null
+    }
+
+    private fun sound(event: Event, audio: ShortArray?) {
+        if (events.size >= MAX_EVENTS - 50 || event.at < run.delayUntil) return
+        val clip = audio?.takeIf { it.isNotEmpty() && clipCount < MAX_CLIPS && spaceForClip() }
+        if (clip == null) add(event.copy(clip = null)) else saveClip(event, clip)
+        if (event.type == EventType.SNORE) {
+            run.snoreCue(event.at, events)?.let { cue(it, EventType.NUDGE, time()) }
+        }
+    }
+
+    /** A failed checkpoint must not leave an unreferenced recording in private storage. */
+    private fun saveClip(event: Event, audio: ShortArray) {
+        val id = newId()
+        val file = store.clip(id)
+        var committed = false
+        try {
+            Wav.save(file, audio)
+            add(event.copy(clip = id))
+            committed = true
+            clipCount++
+        } finally { if (!committed) file.delete() }
+    }
+
+    private fun cue(settings: Cue, type: EventType, at: Long) {
+        if (cueJob?.isActive == true || alarms.book.ringing.isNotEmpty() || events.size >= MAX_EVENTS - 1) return
+        mark(type, at, "Requested ${settings.mode.label.lowercase()} · ${settings.pulses}×")
+        cueJob = scope.launch {
+            if (!playCue(context, settings)) error = "Cue unavailable. Check media volume and vibration."
+        }
+    }
+
+    private fun spaceForClip(): Boolean {
+        val storage = context.getSystemService(StorageManager::class.java)
+        val available = runCatching { storage.getAllocatableBytes(storage.getUuidForPath(context.filesDir)) }
+            .getOrDefault(0)
+        if (available < 32_000_000) error = "Low storage. New audio clips won’t be saved."
+        return available >= 32_000_000
+    }
+
+    private fun add(event: Event) {
+        if (events.size >= MAX_EVENTS || event.at < run.start) return
+        store.append(run, events = listOf(event))
+        events += event
+    }
+
+    fun mark(type: EventType, at: Long = time(), note: String = "", wake: WakeMark? = null) {
+        if (wake != null && events.any { it.type == type && it.wake?.occurrence == wake.occurrence }) return
+        if (type == EventType.UNLOCK && (!run.prefs.detectUnlock || run.paused)) return
+        if (type == EventType.UNLOCK) lastUnlock = at
+        if (markers.record(type, at) && run.needsSensors) {
+            flush(at, force = true)
+            cursor = at
+        }
+        add(Event(at, type, note.limitedTo(1000), wake = wake))
+    }
+
+    fun pause(at: Long) {
+        flush(at, force = true)
+        run = run.copy(paused = !run.paused, pauseRevision = run.pauseRevision + 1)
+        cursor = at
+        store.append(run)
+        if (run.paused) disconnect() else connect()
+        mark(if (run.paused) EventType.PAUSE else EventType.RESUME, at)
+    }
+
+    fun updateTags(text: String) {
+        run = run.copy(tags = parseTags(text))
+        store.append(run)
+    }
+
+    fun delayStart(minutes: Int) {
+        val at = time()
+        flush(at, force = true)
+        run = run.copy(delayUntil = at + minutes.coerceIn(0, 120) * MINUTE)
+        store.append(run)
+    }
+
+    private fun flush(at: Long, force: Boolean = false) {
+        if (run.paused && force && !run.prefs.timerOnly) savePause(at)
+        if (!run.needsSensors) return
+        val elapsed = ((at - cursor) / 1000).toInt()
+        if (elapsed < 1 || (!force && elapsed < 30)) return
+        val seconds = min(elapsed, 60)
+        if (elapsed > 60) {
+            mark(EventType.GAP, at)
+            cursor = at - seconds * 1000
+        }
+        val raw = hub?.window?.sample(cursor, seconds) ?: Sample(cursor, seconds, Phase.UNKNOWN)
+        val data = when {
+            cursor < run.delayUntil -> Sample(cursor, seconds, Phase.PAUSED)
+            else -> Analysis.classify(raw, samples, run.prefs, markers.at(cursor))
+        }
+        store.append(run, data)
+        samples += data
+        cursor += seconds * 1000
+        if (!force) smartActions(at)
+    }
+
+    /** The elapsed clock includes deep sleep, so a deliberate pause needs no CPU wake lock. */
+    private fun savePause(at: Long) {
+        while (at - cursor >= 1000 && samples.size < MAX_SAMPLES) {
+            val seconds = minOf(86_400L, (at - cursor) / 1000).toInt()
+            val data = Sample(cursor, seconds, Phase.PAUSED)
+            store.append(run, data)
+            samples += data
+            cursor += seconds * 1000L
+        }
+    }
+
+    private fun smartActions(at: Long) {
+        if (run.paused || at < run.delayUntil) return
+        SoundService.checkRest(at, samples)
+        val planned = alarms.book.planned?.takeIf { run.canEvaluate(it.alarm) }
+        if (planned != null && Analysis.smartWake(planned.copy(at = planned.at - run.clockShift), at, samples, run.prefs.goalMin)) {
+            alarms.fire(planned.alarm.id, planned.at, smart = true)
+        }
+        if (run.powerNap && !run.powerAdjusted) adjustNap(at)
+        run.dreamCue(at, samples, events)?.let { cue(it, EventType.DREAM, at) }
+    }
+
+    private fun adjustNap(at: Long) {
+        val alarm = alarms.book.alarms.find { it.id == run.napAlarmId } ?: return
+        val deadline = run.napAdjustment(samples, alarm.shiftTimer(-run.clockShift), at) ?: return
+        if (alarms.advanceNap(alarm, deadline + run.clockShift)) {
+            run = run.copy(powerAdjusted = true)
+            store.append(run)
+        }
+    }
+
+    fun shouldFinish(at: Long): Boolean {
+        val rule = run.prefs.endRule
+        if (at - run.start !in 0 until MAX_NIGHT || samples.size >= MAX_SAMPLES - 1) return true
+        if (rule.expires(run, at)) return true
+        if (alarms.book.ringing.isNotEmpty() || alarms.book.alarms.any { it.kind == AlarmKind.SNOOZE }) return false
+        return rule.awake(run, at, samples, lastUnlock)
+    }
+
+    fun tick(at: Long): Live {
+        checkClock(at)
+        flush(at)
+        return Live(run, hub?.window?.signals() ?: Signals(), samples.takeLast(180), events.takeLast(10), clipCount,
+            error, battery = battery)
+    }
+
+    fun finish(discard: Boolean, requested: Long): Session? {
+        val at = run.stopAt(requested, cursor)
+        if (!discard) {
+            if (at == requested) checkClock(at)
+            if (samples.size < MAX_SAMPLES) flush(at, force = true)
+            add(Event(at, EventType.STOP, battery = battery))
+        }
+        disconnect()
+        val session = if (discard) null else Analysis.finish(run, at, samples, events.sortedBy { it.at })
+        store.end(run.id, session)
+        run.napAlarmId?.let { alarms.finishNap(it, discard) }
+        return session
+    }
+
+    override fun close() = disconnect()
+}

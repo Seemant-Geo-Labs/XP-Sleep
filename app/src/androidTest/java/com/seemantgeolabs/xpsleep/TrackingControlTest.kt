@@ -1,0 +1,103 @@
+package com.seemantgeolabs.xpsleep
+
+import androidx.compose.ui.test.*
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.platform.TRACK_ID
+import com.seemantgeolabs.xpsleep.tracking.TrackingService
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TrackingControlTest : TrackingFixture() {
+    private val current get() = requireNotNull(TrackingService.live.value.running)
+    private val events get() = requireNotNull(store.checkpoint()).events
+
+    /** A processed marker confirms that all preceding service commands reached the serial dispatcher. */
+    private fun barrier(text: String) {
+        TrackingService.command(context, TrackingService.MARK, text)
+        ui.waitUntil(5000) { store.checkpoint()?.events?.any { it.note == text } == true }
+    }
+
+    @Test fun repeatingAPauseOrResumeNotificationCannotToggleTrackingAgain() {
+        tap("Start sleep tracking")
+        waitFor("Pause")
+        val pause = context.awaitAction(TRACK_ID, "Pause")
+        val original = current
+        pause.send()
+        waitFor("Resume")
+        val resume = context.awaitAction(TRACK_ID, "Resume")
+        assertNotEquals(pause, resume)
+        pause.send()
+        barrier("First pause")
+        assertTrue(current.paused)
+        resume.send()
+        waitFor("Pause")
+        val next = context.awaitAction(TRACK_ID, "Pause")
+        assertNotEquals(pause, next)
+        resume.send()
+        pause.send()
+        TrackingService.command(context, TrackingService.PAUSE, run = original)
+        barrier("First resume")
+        assertFalse(current.paused)
+        next.send()
+        waitFor("Resume")
+        resume.send()
+        barrier("Second pause")
+        assertTrue(current.paused)
+        assertEquals(listOf(EventType.PAUSE, EventType.RESUME, EventType.PAUSE),
+            events.map { it.type }.filter { it == EventType.PAUSE || it == EventType.RESUME })
+        assertEquals(3, store.checkpoint()?.run?.pauseRevision)
+    }
+
+    @Test fun staleActionsCannotEndDiscardPauseOrAnnotateANewSession() {
+        tap("Start sleep tracking")
+        waitFor("Pause")
+        val original = current
+        val controls = listOf("Pause", "I’m awake", "End & save").map { context.awaitAction(TRACK_ID, it) }
+        tap("Discard session")
+        ui.onNodeWithText("Discard").performClick()
+        waitFor("Start sleep tracking")
+        ui.waitUntil(5000) { store.state.value.active == null }
+        TrackingService.start(context)
+        waitFor("Pause")
+        val active = current
+        assertNotEquals(original.id, active.id)
+        assertNotEquals(controls.first(), context.awaitAction(TRACK_ID, "Pause"))
+        controls.forEach { it.send() }
+        TrackingService.command(context, TrackingService.DISCARD, run = original)
+        TrackingService.command(context, TrackingService.MARK, "Wrong night", original)
+        barrier("New night")
+        assertEquals(active.id, current.id)
+        assertFalse(current.paused)
+        assertFalse(events.any { it.type == EventType.WAKE || it.note == "Wrong night" })
+        assertEquals(previous, store.state.value.history.map { it.id }.toSet())
+    }
+
+    @Test fun checkpointDiscardBelongsToTheSessionShownWhenThePromptOpened() {
+        val first = Running(now() - HOUR, Preferences())
+        store.begin(first)
+        waitFor("Save to journal")
+        tap("Discard session")
+        waitFor("Discard session?")
+        store.end(first.id, null)
+        val second = first.copy(id = newId())
+        store.begin(second)
+        ui.activityRule.scenario.recreate()
+        waitFor("Save to journal")
+        ui.onNodeWithText("Discard session?").assertDoesNotExist()
+        val model = ui.runOnIdle { ViewModelProvider(ui.activity)[SleepModel::class.java] }
+        for (discard in listOf(true, false)) {
+            ui.runOnIdle { model.recover(first, discard) }
+            ui.waitUntil(5000) { model.operation == null }
+            assertEquals(second, store.checkpoint()?.run)
+        }
+        assertEquals(previous, store.state.value.history.map { it.id }.toSet())
+        tap("Discard session")
+        ui.onNodeWithText("Discard").performClick()
+        waitFor("Start sleep tracking")
+        assertNull(store.checkpoint())
+    }
+}

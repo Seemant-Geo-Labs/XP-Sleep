@@ -1,0 +1,12 @@
+complexity:
+  CognitiveComplexMethod:
+    active: true
+    threshold: 21
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 21
+style:
+  UnusedImports:
+    active: true
+  UnusedPrivateMember:
+    active: true

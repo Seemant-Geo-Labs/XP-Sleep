@@ -1,0 +1,51 @@
+package com.seemantgeolabs.xpsleep.core
+
+import java.time.LocalDate
+
+/** Keep very short tests and mostly unmeasured sessions in the journal only. */
+val Night.eligible get() = !excluded && totalSec >= 60 && unknownSec <= totalSec / 2
+
+/** Adjacent splits share a boundary, never a second of sleep. */
+fun Night.overlaps(other: Night) = id != other.id && start < other.end && end > other.start
+
+/**
+ * Scan intervals in start order, retaining the one that ends last. This catches
+ * short naps nested in a longer recording and overlaps across different wake dates.
+ */
+fun overlappingIds(history: List<Night>): Set<String> = buildSet {
+    var longest: Night? = null
+    for (entry in history.filter { it.eligible }.sortedBy { it.start }) {
+        val previous = longest
+        if (previous != null && previous.overlaps(entry)) {
+            add(previous.id)
+            add(entry.id)
+        }
+        if (previous == null || entry.end > previous.end) longest = entry
+    }
+}
+
+/** Select whole sleep days so a tag on a nap never hides the rest of that day's sleep. */
+class JournalDays(history: List<Night>, val sleepDay: SleepDay = SleepDay()) {
+    init { sleepDay.checked() }
+    private val conflicts = overlappingIds(history)
+    private val entries = history.filter { it.eligible }.groupBy(sleepDay::date)
+    val first = entries.keys.minOrNull()
+    val tags by lazy {
+        entries.values.asSequence().flatten().flatMap { it.tags }.distinctBy(String::lowercase)
+            .sortedWith(String.CASE_INSENSITIVE_ORDER).toList()
+    }
+
+    fun hasOverlap(date: LocalDate): Boolean = entries[date].orEmpty().any { it.id in conflicts }
+
+    fun matches(date: LocalDate, tag: String?): Boolean = tag == null ||
+        entries[date].orEmpty().any { entry -> entry.tags.any { it.equals(tag, ignoreCase = true) } }
+
+    fun day(date: LocalDate, weight: Int, tag: String? = null): DayTotal {
+        val selected = if (hasOverlap(date) || !matches(date, tag)) emptyList() else entries[date].orEmpty()
+        val minutes = (selected.sumOf { n -> n.sleepSec.toLong() } / 60).toInt()
+        return DayTotal(date, minutes, selected.count { it.nap }, selected, weight)
+    }
+
+    fun through(date: LocalDate) = entries.keys.asSequence().filter { it <= date && !hasOverlap(it) }
+        .sorted().map { day(it, ReportOptions().durationWeight) }.toList()
+}

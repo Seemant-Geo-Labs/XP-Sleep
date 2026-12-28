@@ -1,0 +1,405 @@
+package com.seemantgeolabs.xpsleep.tracking
+
+import android.Manifest
+import android.app.PendingIntent
+import android.app.Service
+import android.content.*
+import android.content.pm.ServiceInfo
+import android.os.*
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.seemantgeolabs.xpsleep.alarms.AlarmClock
+import com.seemantgeolabs.xpsleep.alarms.bedtimeNotification
+import com.seemantgeolabs.xpsleep.audio.SoundService
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.data.SleepStore
+import com.seemantgeolabs.xpsleep.platform.*
+import com.seemantgeolabs.xpsleep.sensors.canConnect
+import com.seemantgeolabs.xpsleep.sensors.granted
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+
+private class StartRejected(message: String) : IllegalStateException(message)
+
+class TrackingService : Service() {
+    companion object {
+        const val PAUSE = "pause"
+        const val MARK = "mark"
+        const val TAGS = "tags"
+        const val AWAKE = "awake"
+        const val STOP = "finish"
+        const val DISCARD = "discard"
+        const val DELAY = "delay"
+        private const val START = "start"
+        val live = MutableStateFlow(Live())
+
+        fun start(context: Context, nap: NapSettings? = null, auto: Boolean = false,
+                  tags: List<String> = emptyList(), smart: Boolean = false, goal: GoalAlarm? = null,
+                  review: ByteArray? = null) {
+            require(goal == null || nap == null && !auto && !smart)
+            ContextCompat.startForegroundService(context, Intent(context, TrackingService::class.java)
+                .setAction(START).putExtra("nap", nap?.let { json.encodeToString(it.checked()) }).putExtra("auto", auto)
+                .putExtra("smart", smart).putExtra("goal", goal?.let { json.encodeToString(it) })
+                .putExtra("review", review)
+                .putStringArrayListExtra("tags", ArrayList(tags)))
+        }
+        fun command(context: Context, command: String, value: String = "", run: Running? = live.value.running) {
+            if (run != null) send(context, command, value, null, run)
+        }
+
+        private fun control(context: Context, command: String, run: Running): Intent {
+            val intent = Intent(context, TrackingService::class.java).setAction(command).addCategory(run.id)
+                .putExtra("id", run.id)
+            if (command == PAUSE) intent.addCategory("pause:${run.pauseRevision}").putExtra("revision", run.pauseRevision)
+            return intent
+        }
+
+        private fun send(context: Context, command: String, value: String, stopOnDismiss: Boolean?, run: Running) {
+            val intent = control(context, command, run).putExtra("value", value)
+            if (stopOnDismiss != null) intent.putExtra("stopOnDismiss", stopOnDismiss)
+            context.startService(intent)
+        }
+
+        fun skipWait(context: Context, id: String) {
+            context.startService(Intent(context, TrackingService::class.java)
+                .setAction(BedtimeWatch.CANCEL).putExtra("id", id))
+        }
+
+        fun record(context: Context, type: EventType, wake: WakeMark, stopOnDismiss: Boolean? = null) {
+            val run = live.value.running ?: return
+            send(context, type.name, json.encodeToString(wake.checked(type)), stopOnDismiss, run)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val store by lazy { SleepStore.get(this) }
+    @Volatile private var tracker: Tracker? = null
+    @Volatile private var waiting: BedtimeWatch? = null
+    private var timer: Job? = null
+    private lateinit var battery: BatteryMonitor
+    private var lock: PowerManager.WakeLock? = null
+    private var types = 0
+    private var stopping = false
+    private val unlock = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            launchSafe { tracker?.mark(EventType.UNLOCK) }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        channels()
+        battery = BatteryMonitor(this) { reading -> launchSafe { onBattery(reading) } }
+        ContextCompat.registerReceiver(this, unlock, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun onBattery(reading: Battery) {
+        waiting?.let { updateWait(it.window.id); return }
+        val engine = tracker ?: return
+        val saving = engine.run.savingPower
+        engine.updateBattery(reading)
+        if (saving != engine.run.savingPower) {
+            managePower(engine.run)
+            foreground(engine.run)
+        }
+        update(engine)
+    }
+
+    private fun managePower(run: Running) {
+        if (run.savingPower) SoundService.stop(this)
+        if (!run.needsSensors) {
+            if (lock?.isHeld == true) lock?.release()
+            lock = null
+        } else if (lock?.isHeld != true) {
+            lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "XP-Sleep:tracking")
+                .apply { acquire(MAX_NIGHT + MINUTE) }
+        }
+    }
+
+    private fun launchSafe(block: suspend () -> Unit) = scope.launch {
+        try { block() }
+        catch (e: CancellationException) { throw e }
+        catch (failure: Exception) {
+            android.util.Log.e("XP-Sleep", "Tracking stopped: ${failure.javaClass.simpleName}")
+            tracker?.close()
+            tracker = null
+            timer?.cancel()
+            val message = when {
+                failure is StartRejected -> "Session didn’t start. ${failure.message}"
+                store.state.value.active == null -> "Couldn’t start tracking. Check storage and permissions, then try again."
+                else -> "Tracking interrupted. Check storage and permissions, then recover the session."
+            }
+            live.value = Live(error = message)
+            post(RESULT_ID, notice(INFO, "Tracking interrupted", message).setContentIntent(openApp()).build())
+            stopSelf()
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == START) {
+            if (tracker == null && waiting == null) {
+                live.value = Live(starting = true)
+                types = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+                foreground(null)
+            }
+            launchSafe { startTracking(intent) }
+        } else {
+            launchSafe { dispatch(intent, startId) }
+        }
+        return START_STICKY
+    }
+
+    private fun dispatch(intent: Intent, startId: Int) {
+        val current = tracker
+        val id = intent.getStringExtra("id")
+        when {
+            current == null && waiting == null -> stopSelf(startId)
+            intent.action == BedtimeWatch.CHECK -> updateWait(id)
+            intent.action == BedtimeWatch.CANCEL -> updateWait(id, cancel = true)
+            current != null && id == current.run.id -> action(current, intent)
+        }
+    }
+
+    private fun action(current: Tracker, intent: Intent) {
+        val value = intent.getStringExtra("value").orEmpty()
+        when (intent.action) {
+            PAUSE -> {
+                if (intent.getIntExtra("revision", -1) != current.run.pauseRevision) return
+                current.pause(current.time())
+                managePower(current.run)
+            }
+            MARK -> current.mark(EventType.NOTE, note = value)
+            TAGS -> current.updateTags(value)
+            AWAKE -> current.mark(EventType.WAKE)
+            DELAY -> current.delayStart(value.toIntOrNull() ?: 0)
+            STOP, DISCARD -> { finish(intent.action == DISCARD); return }
+            else -> {
+                val type = wakeEvents.firstOrNull { it.name == intent.action } ?: return
+                val wake = json.decodeFromString<WakeMark>(value).checked(type)
+                current.mark(type, wake = wake)
+                val finishOnDismiss = intent.getBooleanExtra("stopOnDismiss", current.run.prefs.stopOnDismiss)
+                if (type == EventType.DISMISS && finishOnDismiss) { finish(false); return }
+            }
+        }
+        live.value = current.tick(current.time())
+        foreground(current.run)
+        if (intent.action == PAUSE) SleepWidget.refresh(this)
+    }
+
+    private fun startTracking(intent: Intent?, waited: Boolean = false) {
+        if (stopping) return
+        val countdown = intent?.getStringExtra("goal") != null || intent?.getStringExtra("nap") != null
+        tracker?.let { engine ->
+            if (countdown) live.value = engine.rejectCountdown()
+            return
+        }
+        val data = reviewedState(intent)
+        val auto = intent?.getBooleanExtra("auto", false) == true
+        val smart = intent?.getBooleanExtra("smart", false) == true
+        if (auto && !canAutoStart(data.prefs, data.active != null, smart)) {
+            if (waiting == null) stopSelf()
+            return
+        }
+        if (intent == null && data.active == null) { stopSelf(); return }
+        if (auto && !smart && !waited && data.prefs.screenOffMin > 0) {
+            if (waiting == null) waitForScreen(data.prefs)
+            return
+        }
+        clearWait()
+        val resumed = data.active != null
+        if (resumed && countdown) throw StartRejected("Review your unfinished session first. No new alarm was set.")
+        if (!resumed) startNew(data.prefs, requireNotNull(intent), auto)
+        startEngine(resumed)
+    }
+
+    private fun reviewedState(intent: Intent?) = store.open().also { data ->
+        val version = intent?.getByteArrayExtra("review")
+        if (version != null && !version.contentEquals(data.startVersion())) {
+            throw StartRejected("Your session or tracking setup changed. Review it and try again.")
+        }
+    }
+
+    private fun startEngine(resumed: Boolean) {
+        val saved = requireNotNull(store.checkpoint())
+        val clock = timebase().resume(saved.run.clock, SystemClock.elapsedRealtime(), saved.lastTime)
+        val run = saved.run.copy(clock = clock)
+        val checkpoint = saved.copy(run = run)
+        if (clock.read() - run.start !in 0 until MAX_NIGHT) {
+            live.value = Live(error = "This session can be saved up to its last reading.")
+            stopSelf()
+            return
+        }
+        if (run.prefs.endRule.expires(run, clock.read())) {
+            tracker = Tracker(this, scope, checkpoint, allowMic = false)
+            finish(false)
+            return
+        }
+        val mic = upgrade(run)
+        val engine = Tracker(this, scope, checkpoint, mic)
+        tracker = engine
+        engine.start(resumed, battery.current)
+        managePower(engine.run)
+        if (engine.run.savingPower != run.savingPower) foreground(engine.run)
+        notifications().cancel(BED_ID)
+        if (!resumed && run.prefs.autoSound && !run.auto && !engine.run.savingPower && SoundService.current.value == null) {
+            runCatching { SoundService.start(this, run.prefs) }
+        }
+        live.value = engine.tick(engine.time())
+        SleepWidget.refresh(this)
+        runTimer(engine)
+    }
+
+    private fun waitForScreen(prefs: Preferences) {
+        val watch = BedtimeWatch(this, scope, prefs) { id, on, cancel -> launchSafe { updateWait(id, on, cancel) } }
+        waiting = watch
+        notifications().cancel(BED_ID)
+        ServiceCompat.startForeground(this, TRACK_ID, watch.notification(), types)
+        updateWait(watch.window.id)
+        SleepWidget.refresh(this)
+    }
+
+    private fun updateWait(id: String?, screenOn: Boolean = false, cancel: Boolean = false) {
+        val watch = waiting?.takeIf { it.window.id == id } ?: return
+        val result = if (cancel) BedtimeDecision.SKIP else watch.check(screenOn, charging())
+        if (result == BedtimeDecision.WAIT) {
+            live.value = Live(waiting = watch.window)
+            return
+        }
+        clearWait()
+        if (result == BedtimeDecision.START) {
+            live.value = Live(starting = true)
+            startTracking(Intent(START).putExtra("auto", true), waited = true)
+        } else {
+            live.value = Live()
+            stopSelf()
+        }
+    }
+
+    @Synchronized private fun clearWait() {
+        waiting?.close()
+        waiting = null
+    }
+
+    private fun runTimer(engine: Tracker) {
+        timer = scope.launch {
+            while (isActive) {
+                delay(if (engine.run.needsSensors) 1000 else 5000)
+                launchSafe { update(engine) }.join()
+            }
+        }
+    }
+
+    private fun update(engine: Tracker) {
+        if (tracker !== engine) return
+        val at = engine.time()
+        if (engine.shouldFinish(at)) return finish(false)
+        val shift = engine.run.clockShift
+        live.value = engine.tick(at)
+        if (shift != engine.run.clockShift) foreground(engine.run)
+    }
+
+    private fun canAutoStart(prefs: Preferences, alreadyActive: Boolean, smart: Boolean): Boolean {
+        if (alreadyActive || AlarmClock.get(this).book.wakeDue(now())) return false
+        if (smart) return !prefs.timerOnly
+        if (!prefs.autoTrack) return false
+        if (prefs.chargeOnly && !charging()) {
+            bedtimeNotification(this, "Auto-start skipped because the phone isn’t charging.")
+            return false
+        }
+        return true
+    }
+
+    private fun charging() = battery.current?.charging ?: getSystemService(BatteryManager::class.java).isCharging
+
+    private fun startNew(prefs: Preferences, intent: Intent, auto: Boolean) = try {
+        val defaults = intent.getStringExtra("nap")?.let { json.decodeFromString<NapSettings>(it).checked() }
+        val nap = defaults?.forSession(prefs.timerOnly)
+        val goal = intent.getStringExtra("goal")?.let { json.decodeFromString<GoalAlarm>(it) }
+        val chosen = prefs.forSession(nap != null, auto, intent.getBooleanExtra("smart", false))
+        val start = now()
+        val alarm = nap?.toAlarm(start, prefs) ?: goal?.toAlarm(start, prefs)
+        val run = Running(
+            start, chosen, napMin = nap?.duration ?: 0, napAlarmId = alarm?.takeIf { nap != null }?.id,
+            goalAlarmId = alarm?.takeIf { goal != null }?.id,
+            powerNap = nap?.waitForRest == true, auto = auto,
+            tags = intent.getStringArrayListExtra("tags").orEmpty(), clock = timebase(),
+        )
+        store.begin(run, alarm, prefs, defaults)
+    } catch (e: IllegalArgumentException) {
+        throw StartRejected(e.message ?: "Check Alarms and try again.")
+    }
+
+    private fun upgrade(run: Running): Boolean {
+        if (run.prefs.usesBluetooth && canConnect() && Build.VERSION.SDK_INT >= 29)
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        val original = types
+        val mic = run.prefs.usesMic && granted(Manifest.permission.RECORD_AUDIO)
+        if (mic && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val media = mic && (run.prefs.sonar || run.prefs.nudge) || run.prefs.lucidMin > 0
+        if (media && Build.VERSION.SDK_INT >= 29) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        return try {
+            foreground(run)
+            mic
+        } catch (_: SecurityException) {
+            types = original
+            foreground(run)
+            false
+        }
+    }
+
+    private fun foreground(run: Running?) {
+        val label = when {
+            run == null -> "Starting sleep tracking"
+            run.savingPower -> "Saving battery · sensors off"
+            run.paused && run.prefs.timerOnly -> "Sleep timer paused"
+            run.paused -> "Tracking paused"
+            run.prefs.timerOnly -> "Sleep timer running"
+            run.auto -> "Tracking with phone motion"
+            run.napMin > 0 -> "Tracking a nap"
+            else -> "Tracking sleep"
+        }
+        val note = notice(TRACK, label, "Open XP-Sleep for the live report.").setContentIntent(openApp())
+            .setOngoing(true).setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (run != null) {
+            fun command(action: String) = PendingIntent.getService(this, action.hashCode(), control(this, action, run), PI_FLAGS)
+            note.setWhen(run.start + run.clockShift).setUsesChronometer(true)
+                .addAction(0, if (run.paused) "Resume" else "Pause", command(PAUSE))
+                .addAction(0, "I’m awake", command(AWAKE)).addAction(0, "End & save", command(STOP))
+        }
+        ServiceCompat.startForeground(this, TRACK_ID, note.build(), types)
+    }
+
+    private fun finish(discard: Boolean) {
+        stopping = true
+        val engine = tracker ?: return
+        timer?.cancel()
+        val result = engine.finish(discard, engine.time())
+        tracker = null
+        SoundService.stop(this)
+        if (result != null && store.state.value.prefs.screens.reportNotification) {
+            post(RESULT_ID, notice(INFO, "Sleep report ready", "Review the timeline and rate your rest.")
+                .setContentIntent(openApp("detail", result.night.id)).setAutoCancel(true).build())
+        }
+        live.value = Live(finishedId = result?.night?.id)
+        store.prune(store.state.value.prefs.clipDays)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        battery.close()
+        runCatching { unregisterReceiver(unlock) }
+        scope.cancel()
+        clearWait()
+        tracker?.close()
+        if (live.value.starting || live.value.waiting != null) live.value = Live()
+        if (live.value.running != null) live.value = Live(error = "Tracking stopped. Your saved readings are available.")
+        SleepWidget.refresh(this)
+        if (lock?.isHeld == true) lock?.release()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

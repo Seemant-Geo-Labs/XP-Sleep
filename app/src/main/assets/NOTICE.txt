@@ -1,0 +1,16 @@
+XP-Sleep is distributed under the MIT License (see LICENSE).
+
+Audio recognition uses Google's YAMNet model, trained on AudioSet.
+Copyright The TensorFlow Authors. Licensed under Apache License 2.0.
+Source: https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite
+The original model is bundled unchanged. Inference runs on the device with
+Google AI Edge LiteRT. The app does not send audio to Google.
+
+QR decoding uses ZXing Core, Copyright ZXing authors.
+Encrypted backups use Google Tink (Copyright Google LLC).
+Tink, LiteRT, ZXing, AndroidX and Kotlin libraries are licensed under Apache License 2.0.
+See Apache-2.0.txt.
+
+Manrope: Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope).
+The original variable font is bundled under the SIL Open Font License 1.1.
+See Manrope-OFL.txt.

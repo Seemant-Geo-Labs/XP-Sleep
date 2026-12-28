@@ -1,0 +1,140 @@
+package com.seemantgeolabs.xpsleep
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.ui.stamp
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.time.LocalDate
+
+@RunWith(AndroidJUnit4::class)
+class TrendComparisonFlowTest : TrackingFixture() {
+    private val end = LocalDate.now().minusDays(42)
+    private val evenings = listOf("Evening walk")
+
+    private fun night(ago: Long, minutes: Int, pulse: Int?, rating: Double?, tags: List<String> = emptyList()): Night {
+        val wake = end.minusDays(ago).at(450)
+        val entry = Night(wake - minutes * MINUTE, wake, avgBpm = pulse, tags = tags).rated(rating)
+        store.save(Session(entry))
+        return entry
+    }
+
+    private fun period() {
+        ui.onNodeWithText("Trends").performClick()
+        repeat(6) { press("Earlier") }
+        waitFor("Compare trends")
+    }
+
+    private fun date(ago: Long) = end.minusDays(ago).format(stamp("EEE, MMM d"))
+    private fun press(label: String) = ui.onNodeWithContentDescription(label).performScrollTo().performClick()
+
+    private fun choose(picker: String, name: String) {
+        press(picker)
+        ui.onNode(hasText(name) and hasClickAction() and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+    }
+
+    @Test fun sharedCursorSurvivesRecreationAndMovesBetweenPairedDaysAndReports() {
+        night(6, 410, 58, 0.0)
+        night(4, 500, null, 5.0)
+        val earlier = night(2, 430, 62, 4.5)
+        night(0, 450, null, 4.0)
+        val before = store.open().history
+        period()
+        tap("Compare trends")
+        tap("Add heart rate")
+        waitFor("No reading")
+        waitFor("Both readings on 2 days. Use the arrows to move between them.")
+        val previousDay = "Earlier day with both readings"
+        val nextDay = "Later day with both readings"
+        ui.onNodeWithContentDescription(nextDay).assertIsNotEnabled()
+        press(previousDay)
+        waitFor("62 bpm")
+        waitFor(date(2))
+        tap("Same-day averages")
+        waitFor("7 h")
+        waitFor("60 bpm")
+        ui.activityRule.scenario.recreate()
+        waitFor("Compare with heart rate")
+        waitFor("62 bpm")
+        tap("Open sleep report")
+        waitFor("Sleep report")
+        waitFor(earlier.date.format(stamp("EEEE, MMMM d")))
+        back()
+        waitFor("62 bpm")
+        choose("Change measure", "Morning rating")
+        waitFor("4.5 / 5")
+        press(previousDay)
+        waitFor("0.0 / 5")
+        waitFor("58 bpm")
+        ui.onNodeWithContentDescription(previousDay).assertIsNotEnabled()
+        press(nextDay)
+        waitFor("62 bpm")
+        choose("Change measure", "Heart rate")
+        waitFor("Compare with morning rating")
+        ui.onNodeWithContentDescription("Sleep day").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(2f) }
+        waitFor("No reading")
+        waitFor("5.0 / 5")
+        press("Remove comparison")
+        waitFor("Compare trends")
+        ui.onNodeWithText("Same-day averages").assertDoesNotExist()
+        assertEquals(before, store.open().history)
+    }
+
+    @Test fun sparseComparisonsHandleOneOrNoMatchingDates() {
+        night(5, 404, 57, null)
+        night(1, 412, null, 4.25)
+        period()
+        choose("Change measure", "Morning rating")
+        tap("Compare trends")
+        tap("Add heart rate")
+        waitFor("No day has both readings. Try another measure or a longer period.")
+        ui.onNodeWithContentDescription("Earlier day with both readings").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Later day with both readings").assertIsNotEnabled()
+        tap("Compare with heart rate")
+        tap("Add sleep duration")
+        waitFor("Both readings on one day. Use the arrows to find it.")
+        ui.onNodeWithText("Same-day averages").assertDoesNotExist()
+        waitFor("4.25 / 5")
+        waitFor("6 h 52 min")
+    }
+
+    @Test fun tagDetailsCompareTheMainSleepAndShowCountsForEachMeasure() {
+        night(6, 420, 58, 0.0, evenings)
+        night(5, 420, 62, 4.5, evenings)
+        night(4, 480, 65, 5.0)
+        night(3, 480, 75, 4.0)
+        night(2, 480, null, null)
+        val nap = end.minusDays(2).at(900)
+        store.save(Session(Night(nap, nap + HOUR, tags = evenings, nap = true, avgBpm = 98)))
+        val before = store.open().history
+        period()
+        tap("#Evening walk")
+        waitFor("With tag · 2 nights")
+        waitFor("Without tag · 3 nights")
+        waitFor("−1 h")
+        val picker = "Change measure for Evening walk"
+        choose(picker, "Heart rate")
+        waitFor("Without tag · 2 nights")
+        waitFor("60 bpm")
+        waitFor("70 bpm")
+        waitFor("−10.0 bpm")
+        ui.activityRule.scenario.recreate()
+        waitFor("−10.0 bpm")
+        choose(picker, "Bedtime")
+        waitFor("1 h later")
+        choose(picker, "Morning rating")
+        waitFor("2.25 / 5")
+        waitFor("−2.25")
+        choose(picker, "Efficiency")
+        waitFor("0.0 pp")
+        waitFor("pp = percentage points")
+        tap("#Evening walk")
+        ui.onNodeWithText("With tag · 2 nights").assertDoesNotExist()
+        tap("Back to today")
+        ui.onNodeWithText("#Evening walk").assertDoesNotExist()
+        assertEquals(before, store.open().history)
+    }
+}
