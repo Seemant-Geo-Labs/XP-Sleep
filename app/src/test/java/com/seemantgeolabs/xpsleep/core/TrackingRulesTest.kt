@@ -52,12 +52,25 @@ class TrackingRulesTest {
             BedSchedule(alternateMinute = -1), BedSchedule(alternateMinute = 1440),
             BedSchedule(skipDay = -1), BedSchedule(skipDay = 47_501))) {
             invalid { Preferences(schedule = s).checked() }
+            invalid { s.next(start, 60, zone = zone) }
         }
         invalid { BedSchedule().next(start, 60, -1, zone) }
         invalid { BedSchedule().next(start, 60, 181, zone) }
         for (value in listOf(0, 60, 1440)) EndRule(value).checked()
         for (value in listOf(-1, 1, 59, 1441)) invalid { Preferences(endRule = EndRule(value)).checked() }
         assertEquals(run, json.decodeFromString<Running>(json.encodeToString(run)))
+    }
+
+    @Test fun customBedtimesAndNapOptionsSurviveASettingsRoundTrip() {
+        val bedtime = BedSchedule(63, 48, 10, mon.toEpochDay())
+        val nap = NapSettings(45, waitForRest = true, smartMin = 15, useDefaults = true)
+        val prefs = Preferences(schedule = bedtime, napDefaults = nap,
+            alarmDefaults = Alarm(options = WakeOptions(snooze = SnoozeRule(true, 15, false, true))))
+        val restored = json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked()
+        assertEquals(prefs, restored)
+        assertNull(restored.schedule.minute(mon, restored.bedtime))
+        assertEquals(10, restored.schedule.minute(mon.plusDays(4), restored.bedtime))
+        assertEquals(start + 75 * MINUTE, restored.napDefaults.toAlarm(start, restored).fixed)
     }
 
     @Test fun autoFinishIncludesPausesAndDoesNotOverrideNaps() {
@@ -73,6 +86,8 @@ class TrackingRulesTest {
         val unlock = at - 3 * MINUTE
         val active = (0..5).map { Sample(unlock + it * 30_000, 30, if (it == 5) Phase.AWAKE else Phase.MOVING) }
         assertTrue(rule.awake(run, at, active, unlock))
+        val beforeUnlock = Sample(unlock - 30_000, 30, Phase.AWAKE)
+        assertTrue(rule.awake(run, at, listOf(beforeUnlock) + active, unlock))
         assertTrue(rule.awake(run, at, active, at - 8 * MINUTE))
         assertFalse(rule.awake(run, at, active, at - 8 * MINUTE - 1))
         assertFalse(rule.awake(run, at, active, unlock + 1))

@@ -338,7 +338,7 @@ class TrackingService : Service() {
 
     private fun startNew(prefs: Preferences, intent: Intent, auto: Boolean) = try {
         val defaults = intent.getStringExtra("nap")?.let { json.decodeFromString<NapSettings>(it).checked() }
-        val nap = defaults?.forSession(prefs.timerOnly)
+        val nap = defaults?.forSession(prefs)
         val goal = intent.getStringExtra("goal")?.let { json.decodeFromString<GoalAlarm>(it) }
         val chosen = prefs.forSession(nap != null, auto, intent.getBooleanExtra("smart", false))
         val start = now()

@@ -2,6 +2,7 @@ package com.seemantgeolabs.xpsleep.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -143,7 +144,7 @@ fun AlarmFolds(vm: SleepModel, a: Alarm, defaults: Boolean, pick: (() -> Unit)?,
         SmartSettings(a, defaults, change)
     }
     val sound = listOfNotNull(a.soundLabel, a.soundDelayLabel).joinToString(" · ")
-    Fold(Icons.Rounded.VolumeUp, "Sound and light", sound) { AlarmAudio(a, pick, change) }
+    Fold(Icons.AutoMirrored.Rounded.VolumeUp, "Sound and light", sound) { AlarmAudio(a, pick, change) }
     Fold(Icons.Rounded.Snooze, "Snooze and wake-up check", snooze + check) { Snoozing(a, change) }
     Fold(Icons.Rounded.Psychology, "Dismissal task", a.taskLabel) { TaskSettings(a, change) }
     Fold(Icons.Rounded.NotificationsActive, "Backup alarm", safety) {

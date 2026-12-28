@@ -17,6 +17,14 @@ class AlarmWeeksTest {
     private val alternate = base.copy(repeat = RepeatRule(weeks = AlarmWeeks.ALTERNATE,
         firstWeek = lastMonday.plusDays(4).toEpochDay()))
 
+    @Test fun aMaskWithNoRecognizableWeekdaysCannotScheduleAnOccurrence() {
+        val broken = base.copy(days = 128)
+        assertThrows(IllegalArgumentException::class.java) { broken.checked() }
+        assertNull(broken.next(first, zone))
+        assertNull(broken.nextReminder(first, true, zone))
+        assertTrue(listOf(broken).weekAhead(first, zone).values.all { it.isEmpty() })
+    }
+
     @Test fun oldSchedulesKeepTheirWeekdaysAndOldBackupsUseEveryWeek() {
         assertEquals(RepeatRule(), json.decodeFromString<RepeatRule>("{}"))
         assertEquals(AlarmWeeks.EVERY, base.repeat.weeks)
@@ -39,6 +47,7 @@ class AlarmWeeksTest {
         assertEquals(weekTwo.at(390, zone), alternate.next(first, zone))
         assertEquals(first, alternate.next(first - 90 * DAY, zone))
         assertNull(alternate.minuteOn(lastMonday.minusWeeks(2)))
+        assertNull(alternate.usualMinute(lastMonday.minusWeeks(2)))
         assertNull(odd.minuteOn(weekTwo))
         assertNull(even.minuteOn(weekOne))
         val sunday = lastMonday.plusDays(6)

@@ -110,4 +110,30 @@ class TimerFlowTest : TrackingFixture() {
         waitFor("Start sleep timer")
         assertNull(clock.book.planned)
     }
+
+    @Test fun lightOnlyCannotAddSettlingTimeOrASmartWindowToANap() {
+        val choices = NapSettings(duration = 20, waitForRest = true, smartMin = 10, useDefaults = true)
+        store.configure { it.copy(napDefaults = choices, motion = false, alarmDefaults = Alarm(tone = Tone.HARP)) }
+        shortcut("nap")
+        waitFor("Nap timer")
+        ui.onNodeWithText("Wait for rest").assertDoesNotExist()
+        ui.onNodeWithText("Power nap").assertDoesNotExist()
+        ui.onNodeWithText("Alarm at ", substring = true).assertExists()
+        ui.onNodeWithText("Harp").assertExists()
+        ui.onNodeWithText("Start nap").performClick()
+        waitFor("Pause")
+        val active = requireNotNull(store.open().active)
+        val due = requireNotNull(clock.book.planned)
+        assertTrue(active.prefs.light)
+        assertFalse(active.prefs.timerOnly)
+        assertFalse(active.powerNap)
+        assertEquals(Tone.HARP, due.alarm.tone)
+        assertEquals(0, due.alarm.smartMin)
+        assertEquals(active.start + choices.duration * MINUTE, due.at)
+        assertEquals(choices, store.open().prefs.napDefaults)
+        tap("Discard session")
+        ui.onNodeWithText("Discard").performClick()
+        waitFor("Start sleep tracking")
+        assertNull(clock.book.planned)
+    }
 }

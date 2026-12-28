@@ -22,7 +22,7 @@ private data class DateReview(val alarm: Alarm, val day: Long)
 private val reviewSaver = draftSaver<DateReview?>()
 
 @Composable
-fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long) {
+fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long, active: Running?) {
     var selected by rememberSaveable(stateSaver = reviewSaver) { mutableStateOf<DateReview?>(null) }
     selected?.let { review ->
         val alarm = review.alarm
@@ -47,29 +47,29 @@ fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long) {
     Fold(Icons.Rounded.DateRange, "Next 7 days", overview) {
         Hint("Times follow your phone’s time zone. Tap a repeating alarm to change just that date.")
         for ((day, slots) in week) {
-            ScheduleDay(day, slots) { open(it, day) }
+            ScheduleDay(day, slots, active) { open(it, day) }
         }
     }
 }
 
 @Composable
-private fun ScheduleDay(day: LocalDate, slots: List<AlarmSlot>, open: (AlarmSlot) -> Unit) {
+private fun ScheduleDay(day: LocalDate, slots: List<AlarmSlot>, active: Running?, open: (AlarmSlot) -> Unit) {
     var count by rememberSaveable(day) { mutableIntStateOf(5) }
     Section(day.format(stamp("EEE, MMM d")))
     if (slots.isEmpty()) Hint("No alarm")
-    for (slot in slots.take(count)) Delivery(slot, day) { open(slot) }
+    for (slot in slots.take(count)) Delivery(slot, day, active) { open(slot) }
     if (count < slots.size) {
         TextButton({ count += 10 }) { Text("Show more · ${slots.size - count} left") }
     }
 }
 
 @Composable
-private fun Delivery(slot: AlarmSlot, day: LocalDate, action: () -> Unit) {
+private fun Delivery(slot: AlarmSlot, day: LocalDate, active: Running?, action: () -> Unit) {
     val alarm = slot.alarm
     val detail = when {
         slot.skipped -> "Skipped"
         slot.changed(day) -> "Changed for this date"
-        alarm.smartMin > 0 && !LocalPrefs.current.timerOnly -> "Smart wake-up from ${timeLabel(slot.at - alarm.smartMin * MINUTE)}"
+        alarm.hasSmartWindow(LocalPrefs.current, active) -> "Smart wake-up from ${timeLabel(slot.at - alarm.smartMin * MINUTE)}"
         else -> null
     }
     val icon = if (slot.skipped) Icons.Rounded.AlarmOff else Icons.Rounded.Alarm

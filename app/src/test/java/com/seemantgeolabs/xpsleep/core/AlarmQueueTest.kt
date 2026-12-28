@@ -58,6 +58,17 @@ class AlarmQueueTest {
         assertEquals(RingRecovery(emptyList()), listOf(other).resumeRings(elapsed + 11 * MINUTE + 1, clock))
     }
 
+    @Test fun aStaleQueueKeepsArrivalsFromTheCurrentInstantUntilTheirOwnExpiry() {
+        val now = at + HOUR
+        val arrivals = listOf(-1L, 0L, MINUTE - 1, MINUTE).map { age ->
+            val arrival = now - age
+            Ring(Due(short.copy(id = newId()), arrival), arrival, clock = clock)
+        }
+        val recovery = (listOf(primary) + arrivals).resumeRings(elapsed + HOUR, clock)
+        assertEquals(listOf(arrivals[1], arrivals[2]), recovery.ringing)
+        assertNull(recovery.timer)
+    }
+
     @Test fun recoveryPreservesAttemptSpacingAcrossClockChangesAndRestarts() {
         val longGap = short.copy(snoozeMin = 27, options = short.options.copy(backupCount = 3))
         val first = requireNotNull(longGap.backup(at))

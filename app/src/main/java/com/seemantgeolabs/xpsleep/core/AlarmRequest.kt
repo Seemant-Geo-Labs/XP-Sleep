@@ -5,6 +5,7 @@ import java.util.Calendar
 
 /** The Android clock contract supplies a draft. The owner reviews it before any alarm is scheduled. */
 @Serializable
+@ConsistentCopyVisibility
 data class AlarmRequest private constructor(val minute: Int?, val title: String, val days: Int) {
     companion object {
         private val controls = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}\\u202a-\\u202e\\u2066-\\u2069]+")

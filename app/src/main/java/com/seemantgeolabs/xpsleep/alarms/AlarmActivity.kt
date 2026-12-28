@@ -12,6 +12,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -143,7 +144,7 @@ private fun TaskSound(ring: Ring, clock: Timebase, elapsed: Long, age: Long) {
     if (remaining > 0L) {
         Hint("Sound lower for ${secondsText(((remaining + 999) / 1000).toInt())}")
     } else if (lowered == null && alarm.lowerDuration(age) >= 1000L) {
-        Secondary("Lower sound", Icons.Rounded.VolumeDown) { AlarmService.lowerSound(ring, clock) }
+        Secondary("Lower sound", Icons.AutoMirrored.Rounded.VolumeDown) { AlarmService.lowerSound(ring, clock) }
     }
 }
 

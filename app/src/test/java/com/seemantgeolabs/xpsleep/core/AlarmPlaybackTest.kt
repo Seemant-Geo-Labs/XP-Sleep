@@ -10,6 +10,10 @@ class AlarmPlaybackTest {
     private val short = Alarm(options = options, volume = 75, fadeSec = 300)
 
     @Test fun oldSettingsRetainTheDoubleVibrationAndThirtyMinuteRing() {
+        assertFalse(Alarm().sunrise)
+        val quiet = Alarm(vibrate = false)
+        assertFalse(quiet.withSound(Tone.FLUTE).vibrate)
+        assertTrue(quiet.withSound(Tone.SILENT).vibrate)
         val original = json.decodeFromString<WakeOptions>("{}")
         assertEquals(VibrationPattern.DOUBLE, original.vibration)
         assertEquals(30, original.ringMin)

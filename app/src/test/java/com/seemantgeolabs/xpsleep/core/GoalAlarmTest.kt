@@ -137,4 +137,31 @@ class GoalAlarmTest {
         assertEquals(due.at - HOUR, snooze.shiftTimer(-HOUR).stopSnoozeAt)
         assertEquals(at - HOUR + 5 * MINUTE, snooze.shiftTimer(-HOUR).fixed)
     }
+
+    @Test fun calendarAndAlarmListShowWindowsOnlyWhenTrackingCanUseThem() {
+        val goal = prefs.goalAlarm().toAlarm(start, prefs)
+        val nap = NapSettings(smartMin = 5).toAlarm(start, prefs)
+        val regular = Alarm(smartMin = 15)
+        val original = Running(start, prefs, goalAlarmId = goal.id)
+        val napping = Running(start, prefs, napAlarmId = nap.id, napMin = 20)
+        val timer = prefs.copy(timerOnly = true, autoTrack = true)
+        val light = prefs.copy(motion = false)
+        assertTrue(goal.hasSmartWindow(prefs, original))
+        assertTrue(goal.hasSmartWindow(timer, original))
+        assertFalse(goal.hasSmartWindow(prefs, napping))
+        assertFalse(goal.hasSmartWindow(prefs, null))
+        assertFalse(goal.copy(smartMin = 0).hasSmartWindow(prefs, original))
+        assertTrue(nap.hasSmartWindow(prefs, napping))
+        assertFalse(nap.hasSmartWindow(prefs, original))
+        assertFalse(nap.hasSmartWindow(prefs, null))
+        assertTrue(regular.hasSmartWindow(prefs, null))
+        assertFalse(regular.hasSmartWindow(timer, null))
+        assertFalse(regular.hasSmartWindow(light, null))
+        assertTrue(regular.hasSmartWindow(light, original))
+        assertFalse(regular.hasSmartWindow(light, Running(start, light)))
+        assertFalse(regular.hasSmartWindow(timer, Running(start, timer)))
+        assertTrue(regular.hasSmartWindow(light.copy(autoTrack = true), null))
+        assertTrue(regular.copy(options = WakeOptions(smartStart = true)).hasSmartWindow(light, null))
+        assertFalse(regular.copy(kind = AlarmKind.TEST, fixed = start).hasSmartWindow(prefs, original))
+    }
 }

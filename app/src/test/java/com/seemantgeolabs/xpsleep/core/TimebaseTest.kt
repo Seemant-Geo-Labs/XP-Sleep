@@ -8,6 +8,17 @@ class TimebaseTest {
     private val base = Timebase(8, at - DAY)
     private val run = Running(at, Preferences(), clock = base)
 
+    @Test fun bootZeroIsAValidClockForRecoveryAndRinging() {
+        val first = base.copy(boot = 0)
+        val changed = first.copy(origin = first.origin + HOUR)
+        val ring = Ring(Due(Alarm(kind = AlarmKind.NAP, fixed = at), at), at, clock = first)
+        assertEquals(HOUR, changed.changeSince(first))
+        assertSame(first, changed.resume(first, DAY, at))
+        assertEquals(DAY, ring.startElapsed(changed))
+        assertEquals(at + HOUR, ring.deadlineAt(changed).at)
+        assertEquals(at + 1, changed.resume(first, DAY, at + 1).at(DAY))
+    }
+
     @Test fun sameBootTracksElapsedTimeAcrossWallClockJumps() {
         assertEquals(at, base.at(DAY))
         val saved = json.decodeFromString<Running>(json.encodeToString(run))

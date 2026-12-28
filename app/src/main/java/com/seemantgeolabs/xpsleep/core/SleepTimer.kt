@@ -8,8 +8,9 @@ fun Preferences.forSession(nap: Boolean, auto: Boolean, smart: Boolean): Prefere
     else -> this
 }
 
-fun NapSettings.forSession(timerOnly: Boolean) =
-    if (timerOnly) copy(waitForRest = false, smartMin = 0) else this
+/** A fixed nap must not gain extra time for readings the selected setup cannot provide. */
+fun NapSettings.forSession(prefs: Preferences) =
+    if (prefs.canMeasureRest) this else copy(waitForRest = false, smartMin = 0)
 
 /** A timer records only the interval. Sleep totals require the owner's confirmation. */
 internal fun Running.timerResult(stop: Long, events: List<Event>): Session {

@@ -216,7 +216,7 @@ private fun PendingBedtime(vm: SleepModel, waiting: BedtimeWindow) {
 @Composable
 private fun UpcomingTimes(next: Due?, p: Preferences, now: Long, plannedBed: Long, waiting: BedtimeWindow?) {
     if (next != null) {
-        val enabled = next.alarm.kind != AlarmKind.GOAL && next.alarm.smartMin > 0 && !p.timerOnly
+        val enabled = next.alarm.hasSmartWindow(p, null)
         val smart = if (enabled) " · ${next.alarm.smartMin} min smart window" else ""
         AlarmSignal(next.alarm)
         Hint("${next.countdown(now)}$smart", Modifier.padding(bottom = 14.dp))
@@ -268,43 +268,6 @@ private fun SleepActions(vm: SleepModel, tags: List<String>, update: (List<Strin
 }
 
 @Composable
-fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Unit) {
-    val prefs = LocalPrefs.current
-    val defaults = prefs.napDefaults
-    val timer = prefs.timerOnly
-    var duration by rememberSaveable { mutableIntStateOf(defaults.duration) }
-    var power by rememberSaveable { mutableStateOf(defaults.waitForRest) }
-    var smart by rememberSaveable { mutableIntStateOf(defaults.smartMin) }
-    var custom by rememberSaveable { mutableStateOf(defaults.useDefaults) }
-    val nap = NapSettings(duration, power, smart, custom)
-    val start = tick(MINUTE)
-    val alarm = remember(nap, prefs, start) { nap.forSession(timer).toAlarm(start, prefs) }
-    val latest = requireNotNull(alarm.fixed)
-    val clock by vm.clock.state.collectAsStateWithLifecycle()
-    AlertDialog(onDismissRequest = close, title = { Text("Nap timer") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                SliderRow("Duration", duration, 5..180, 5, minutesText(duration), ::minutesText) { duration = it }
-                Choices(listOf(10, 20, 30, 60, 90), duration, { "$it min" }) { duration = it }
-                if (timer) Hint("Timer only. Your nap alarm uses the duration above.")
-                else {
-                    Toggle("Wait for rest", power, "Allow up to 15 extra minutes to settle in.") { power = it }
-                    Text("Power nap", style = face.titleMedium)
-                    Hint("After your nap, allow extra time to wake with movement.")
-                    Choices(listOf(0, 5, 10, 15, 30, 60), smart, { if (it == 0) "Off" else "$it min" }) { smart = it }
-                }
-                Toggle("Use alarm defaults", custom, "Include your sound, snooze and dismissal task.") { custom = it }
-                Text("Alarm ${if (!timer && (power || smart > 0)) "by" else "at"} ${timeLabel(latest)}", style = face.titleMedium, color = palette.primary)
-                val prior = clock.planned
-                if (prior != null && prior.at < latest) Hint("Another alarm is set for ${timeLabel(prior.at)}.", color = palette.tertiary)
-                ReviewAlarmPlayback(alarm, rememberAlarmAccess())
-            }
-        },
-        confirmButton = { Button({ close(); vm.requestStart(nap, tags) }) { Text("Start nap") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } })
-}
-
-@Composable
 private fun PreviousSleep(vm: SleepModel, n: Night?) {
     if (n == null) {
         HorizontalDivider(color = palette.outlineVariant)
@@ -331,18 +294,7 @@ private fun Recover(vm: SleepModel, run: Running, clock: ClockState) {
         val sessionTime = current?.read() ?: wall
         TimeScene(run.copy(clock = current, clockShift = wall - sessionTime))
         Section("Session in progress")
-        Hint(when {
-            run.prefs.timerOnly -> "Resume the timer or save elapsed time up to now. You can confirm sleep time in your report."
-            run.resumeAt != null -> "Save the last readings and the time already spent on this break. Any later markers stay in the journal."
-            else -> "If tracking was interrupted, resume it or save the readings up to the last checkpoint."
-        })
-        if (run.resumeAt != null) Hint(if (run.resumeDue(sessionTime)) "The timed pause has ended."
-            else "Resuming this session keeps the rest of your timed pause.")
-        if (reminder.isNotBlank()) {
-            Gap()
-            Hint(if (run.napAlarmId != null) "Saving or discarding this session cancels the nap alarm."
-                else reminder.trim(), color = palette.tertiary)
-        }
+        RecoveryHints(run, sessionTime, reminder)
         Gap()
         val resumable = sessionTime - run.start in 0 until MAX_NIGHT
         if (resumable) Primary("Resume tracking", Icons.Rounded.PlayArrow) { vm.requestStart(resume = run) }
@@ -358,12 +310,27 @@ private fun Recover(vm: SleepModel, run: Running, clock: ClockState) {
 }
 
 @Composable
+private fun RecoveryHints(run: Running, sessionTime: Long, reminder: String) {
+    Hint(when {
+        run.prefs.timerOnly -> "Resume the timer or save elapsed time up to now. You can confirm sleep time in your report."
+        run.resumeAt != null -> "Save the last readings and the time already spent on this break. Any later markers stay in the journal."
+        else -> "If tracking was interrupted, resume it or save the readings up to the last checkpoint."
+    })
+    if (run.resumeAt != null) Hint(if (run.resumeDue(sessionTime)) "The timed pause has ended."
+        else "Resuming this session keeps the rest of your timed pause.")
+    if (reminder.isNotBlank()) {
+        Gap()
+        Hint(if (run.napAlarmId != null) "Saving or discarding this session cancels the nap alarm."
+            else reminder.trim(), color = palette.tertiary)
+    }
+}
+
+private enum class SessionAction { FINISH, DISCARD, MARK, TAG }
+
+@Composable
 private fun Tracking(vm: SleepModel, live: Live, run: Running, clock: ClockState) {
     if (vm.openBedside && !run.auto) BedsideClock { vm.openBedside = false }
-    var finish by rememberSaveable { mutableStateOf(false) }
-    var discard by rememberSaveable { mutableStateOf(false) }
-    var mark by rememberSaveable { mutableStateOf(false) }
-    var tagging by rememberSaveable { mutableStateOf(false) }
+    var action by rememberSaveable { mutableStateOf<SessionAction?>(null) }
     fun send(command: String, text: String = "") = TrackingService.command(vm.context, command, text, run)
     AdaptiveBody(overview = {
         TimeScene(run)
@@ -372,39 +339,44 @@ private fun Tracking(vm: SleepModel, live: Live, run: Running, clock: ClockState
         AlarmWarning(vm, clock)
         BatteryReading(run, live.battery)
     }) {
-        TrackingActions(run, { send(it) }) { finish = true }
+        TrackingActions(run, { send(it) }) { action = SessionAction.FINISH }
         Gap()
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             if (!run.paused) TimedPause { send(TrackingService.PAUSE, it.toString()) }
             TextButton({ send(TrackingService.AWAKE); vm.show("Awake marker saved") }) { Text("I’m awake") }
-            TextButton({ mark = true }) { Text("Add marker") }
+            TextButton({ action = SessionAction.MARK }) { Text("Add marker") }
         }
         if (run.resumeAt != null) Hint("Tap Resume to end the pause early. Android may delay automatic resume in battery saver.")
-        ListRow(Icons.Rounded.Sell, "Session tags", run.tags.joinToString(", ").ifEmpty { "Add tags for tonight" }) { tagging = true }
+        ListRow(Icons.Rounded.Sell, "Session tags", run.tags.joinToString(", ").ifEmpty { "Add tags for tonight" }) { action = SessionAction.TAG }
         if (live.error != null) Banner(live.error, warn = true)
         LivePanel(run, live)
         if (!run.savingPower) TrackingPlayback(vm)
         LatestEvents(run, live)
-        TextButton({ discard = true }) { Text("Discard session", color = palette.error) }
+        TextButton({ action = SessionAction.DISCARD }) { Text("Discard session", color = palette.error) }
     }
-    val reminder = if (finish || discard) alarmReminder(run, clock) else ""
-    if (finish) Confirm("End sleep?", (if (run.prefs.timerOnly) "Save this interval to your journal."
-        else "Save the timeline to your journal.") + reminder, "End & save", { finish = false }) {
-        finish = false; send(TrackingService.STOP)
+    fun close() { action = null }
+    when (action) {
+        SessionAction.FINISH -> {
+            val item = if (run.prefs.timerOnly) "this interval" else "the timeline"
+            Confirm("End sleep?", "Save $item to your journal.${alarmReminder(run, clock)}", "End & save", ::close) {
+                close(); send(TrackingService.STOP)
+            }
+        }
+        SessionAction.DISCARD -> Confirm("Discard session?", "This deletes the current readings and audio.${alarmReminder(run, clock)}",
+            "Discard", ::close, true) { close(); send(TrackingService.DISCARD) }
+        SessionAction.MARK -> MarkerDialog(::close) { send(TrackingService.MARK, it) }
+        SessionAction.TAG -> TagDialog(vm, run.tags, ::close) { send(TrackingService.TAGS, it.joinToString(", ")) }
+        null -> Unit
     }
-    if (discard) Confirm("Discard session?", "This deletes the current readings and audio.$reminder", "Discard", { discard = false }, true) {
-        discard = false; send(TrackingService.DISCARD)
-    }
-    if (mark) {
-        var value by rememberSaveable { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { mark = false }, title = { Text("Add a marker") },
-            text = { OutlinedTextField(value, { value = it.limitedTo(300) }, label = { Text("What happened?") }) },
-            confirmButton = { TextButton({ send(TrackingService.MARK, value); mark = false }) { Text("Save") } },
-            dismissButton = { TextButton({ mark = false }) { Text("Cancel") } })
-    }
-    if (tagging) TagDialog(vm, run.tags, { tagging = false }) {
-        send(TrackingService.TAGS, it.joinToString(", "))
-    }
+}
+
+@Composable
+private fun MarkerDialog(close: () -> Unit, save: (String) -> Unit) {
+    var value by rememberSaveable { mutableStateOf("") }
+    AlertDialog(onDismissRequest = close, title = { Text("Add a marker") },
+        text = { OutlinedTextField(value, { value = it.limitedTo(300) }, label = { Text("What happened?") }) },
+        confirmButton = { TextButton({ save(value); close() }) { Text("Save") } },
+        dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
 @Composable
@@ -468,17 +440,19 @@ private fun TrackingPlan(run: Running, clock: ClockState) {
     if (next != null) AlarmSignal(next.alarm)
     if (goal != null && !nextIsGoal && next != null) StatLine("Sleep goal alarm", timeLabel(requireNotNull(goal.fixed)))
     if (run.clockShift != 0L) Hint("The phone clock changed. Elapsed time and your recorded timeline stay continuous.")
-    if (run.prefs.endRule.limitMin > 0 && run.napMin == 0) {
-        StatLine("Automatic finish", timeLabel(run.start + run.clockShift + run.prefs.endRule.limitMin * MINUTE))
+    run.prefs.endRule.deadline(run)?.let { StatLine("Automatic finish", timeLabel(it + run.clockShift)) }
+    if (run.powerNap && run.needsSensors) PowerNapHint(run, clock)
+}
+
+@Composable
+private fun PowerNapHint(run: Running, clock: ClockState) {
+    if (clock.alarms.none { it.id == run.napAlarmId }) return
+    val message = when {
+        run.powerAdjusted -> "Nap timer adjusted after a quiet period."
+        tick(MINUTE) - run.clockShift - run.start >= 15 * MINUTE -> "The settling window ended. The original alarm time applies."
+        else -> "Waiting for 2 quiet minutes. Your latest wake time stays set."
     }
-    if (run.powerNap && !run.savingPower && !run.paused && clock.alarms.any { it.id == run.napAlarmId }) {
-        val message = when {
-            run.powerAdjusted -> "Nap timer adjusted after a quiet period."
-            tick(MINUTE) - run.clockShift - run.start >= 15 * MINUTE -> "The settling window ended. The original alarm time applies."
-            else -> "Waiting for 2 quiet minutes. Your latest wake time stays set."
-        }
-        Hint(message)
-    }
+    Hint(message)
 }
 
 @Composable

@@ -68,6 +68,7 @@ class AlarmCalendarTest {
         assertEquals((0L..6).map { fri.plusDays(it) }, preview.keys.toList())
         val first = preview.getValue(fri)
         assertEquals(listOf(nap.id, other.id, once.id, extra.id), first.map { it.alarm.id })
+        assertEquals(fri.toEpochDay(), first[2].alarm.date)
         assertEquals(listOf(false, false, false, true), first.map { it.skipped })
         assertFalse(first[1].changed(fri))
         assertTrue(first.last().changed(fri))
@@ -110,6 +111,7 @@ class AlarmCalendarTest {
         fun rejected(block: () -> Unit) = assertThrows(IllegalArgumentException::class.java) { block() }
         for (minute in listOf(-1, 0, 360, 1440)) rejected { normal.changeDate(fri, minute, start, zone) }
         for (key in listOf(-1L, 47_501L)) rejected { normal.changeDate(LocalDate.ofEpochDay(key), 1, start, zone) }
+        for (key in listOf(0L, 47_500L)) assertTrue(normal.canChange(LocalDate.ofEpochDay(key)))
         rejected { normal.changeDate(fri.minusDays(1), 1439, start, zone) }
         rejected { Alarm().changeDate(sat, 850, start, zone) }
         rejected { Alarm(kind = AlarmKind.NAP, fixed = start).changeDate(sat, 850, start, zone) }
@@ -121,6 +123,43 @@ class AlarmCalendarTest {
         assertEquals(361, normal.changeDate(fri, 361, start, zone).minuteOn(fri))
         assertEquals(0, normal.changeDate(sat, 0, start, zone).minuteOn(sat))
         assertEquals(1439, normal.changeDate(sat, 1439, start, zone).minuteOn(sat))
+    }
+
+    @Test fun theLastSearchDayStillRingsAfterThreeMissedWeeklySlots() {
+        val day = fri.toEpochDay()
+        val weekly = Alarm(days = 16, skipDay = day + 7, consumedDay = day + 14)
+        val today = fri.at(weekly.minute, zone)
+        assertEquals(fri.plusWeeks(3).at(weekly.minute, zone), weekly.next(today, zone))
+    }
+
+    @Test fun defaultTimeZoneAgreesAcrossCalendarReminderAndDelivery() {
+        val local = ZoneId.systemDefault()
+        val morning = fri.at(360)
+        val due = fri.at(465, local)
+        val changed = normal.changeDate(fri, 465, morning)
+        val once = Alarm(minute = 465).prepared(morning)
+        val alarms = listOf(changed, once)
+        val pair = alarms.map { Due(it, due) }
+        assertEquals(pair, alarms.upcoming(morning))
+        assertEquals(pair, alarms.arrivals(pair.first(), due, smart = false))
+        assertEquals(pair.map { AlarmSlot(it.alarm, due, false) }, alarms.weekAhead(morning).getValue(fri))
+        val prompt = due - 65 * MINUTE
+        assertTrue(changed.acceptsReminder(prompt, prompt, startTracking = true))
+        assertFalse(changed.acceptsReminder(prompt + 1, prompt, startTracking = true))
+        assertEquals(fri, SleepDay(cutoff = 465).dateAt(due))
+        assertEquals(0, Trends.travelShift(local, due))
+    }
+
+    @Test fun anEarlyWakeConsumesTheChangedTimeEvenBeforeTheUsualTime() {
+        val early = normal.changeDate(fri, 405, start, zone)
+        val due = requireNotNull(early.next(start, zone))
+        val delivered = requireNotNull(early.consumed(due, zone))
+        val after = due - 5 * MINUTE
+        assertFalse(delivered.canChange(fri))
+        assertTrue(delivered.canChange(mon))
+        assertTrue(listOf(delivered).weekAhead(after, zone).getValue(fri).isEmpty())
+        assertEquals(mon.at(420, zone), delivered.next(after, zone))
+        assertThrows(IllegalArgumentException::class.java) { delivered.changeDate(fri, 500, after, zone) }
     }
 
     @Test fun backupAndRestoreKeepTheDatesWithoutEnablingAutomaticTracking() {

@@ -49,7 +49,7 @@ fun AlarmsScreen(vm: SleepModel) {
             Gap(10)
             AlarmWarning(vm, clock)
             if (library.active == null && alarms.none { it.kind == AlarmKind.GOAL }) GoalAlarmAction(vm, clock)
-            AlarmWeek(vm, alarms, now)
+            AlarmWeek(vm, alarms, now, library.active)
         }
         items(alarms, key = { it.id }) { alarm ->
             AlarmItem(vm, alarm, now, clock.deadlines[alarm.id] ?: alarm.next(now), library.active)
@@ -105,8 +105,7 @@ private fun AlarmSummary(a: Alarm, next: Long?, run: Running?) {
     Text("${a.label} · $date", style = face.titleSmall)
     AlarmSignal(a)
     ScheduleLabel(a.repeat, next)
-    val smart = if (a.kind == AlarmKind.GOAL) run?.canEvaluate(a) == true else !LocalPrefs.current.timerOnly
-    if (a.smartMin > 0 && smart) Hint("Smart wake-up · ${a.smartMin} min")
+    if (a.hasSmartWindow(LocalPrefs.current, run)) Hint("Smart wake-up · ${a.smartMin} min")
 }
 
 @Composable

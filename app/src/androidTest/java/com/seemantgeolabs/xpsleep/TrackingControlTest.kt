@@ -21,6 +21,33 @@ class TrackingControlTest : TrackingFixture() {
         ui.waitUntil(5000) { store.checkpoint()?.events?.any { it.note == text } == true }
     }
 
+    @Test fun markerDraftAndEndConfirmationSurviveRotationOnlyInTheirSession() {
+        tap("Start sleep tracking")
+        waitFor("Pause")
+        val id = current.id
+        tap("Add marker")
+        ui.onNode(hasSetTextAction()).performTextInput("Read a chapter")
+        ui.activityRule.scenario.recreate()
+        waitFor("Read a chapter")
+        ui.onNodeWithText("Save").performClick()
+        ui.waitUntil(5000) { events.count { it.note == "Read a chapter" } == 1 }
+        tap("Add marker")
+        ui.onNode(hasSetTextAction()).assertTextEquals("What happened?", "")
+        ui.onNodeWithText("Cancel").performClick()
+        tap("Discard session")
+        ui.activityRule.scenario.recreate()
+        waitFor("Discard session?")
+        ui.onNodeWithText("Cancel").performClick()
+        assertEquals(id, current.id)
+        tap("End sleep")
+        ui.activityRule.scenario.recreate()
+        waitFor("End & save")
+        ui.onNodeWithText("End & save").performClick()
+        waitFor("Sleep report")
+        val saved = requireNotNull(store.session(id))
+        assertEquals(listOf("Read a chapter"), saved.events.filter { it.type == EventType.NOTE }.map { it.note })
+    }
+
     @Test fun repeatingAPauseOrResumeNotificationCannotToggleTrackingAgain() {
         tap("Start sleep tracking")
         waitFor("Pause")

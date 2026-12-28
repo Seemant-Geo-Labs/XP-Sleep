@@ -36,9 +36,26 @@ class SleepTimerTest {
         assertEquals(full, json.decodeFromString<Preferences>(json.encodeToString(timer)).copy(timerOnly = false))
         assertFalse(json.decodeFromString<Preferences>("{}").timerOnly)
         val nap = NapSettings(50, true, 20, true)
-        assertEquals(NapSettings(50, false, 0, true), nap.forSession(true))
-        assertSame(nap, nap.forSession(false))
-        assertEquals(at + 50 * MINUTE, nap.forSession(true).toAlarm(at, timer).fixed)
+        assertEquals(NapSettings(50, false, 0, true), nap.forSession(timer))
+        assertSame(nap, nap.forSession(full))
+        assertEquals(at + 50 * MINUTE, nap.forSession(timer).toAlarm(at, timer).fixed)
+    }
+
+    @Test fun aSmartNapNeedsAnActivitySourceEvenWhenLightSoundOrOxygenAreRecorded() {
+        val nap = NapSettings(20, true, 10, true)
+        val ambient = Preferences(motion = false, light = true, noise = true, napDefaults = nap)
+        val oxygen = ambient.copy(oximeter = BleSensor("Oxygen", "11:22:33:44:55:66"))
+        for (prefs in listOf(ambient, oxygen, Preferences(motion = false, light = false))) {
+            val plan = nap.forSession(prefs.checked())
+            assertEquals(NapSettings(20, false, 0, true), plan)
+            assertEquals(at + 20 * MINUTE, plan.toAlarm(at, prefs).fixed)
+        }
+        for (prefs in listOf(ambient.copy(motion = true), ambient.copy(sonar = true),
+                ambient.copy(bleAddress = "11:22:33:44:55:66", bleName = "Strap"))) {
+            assertSame(nap, nap.forSession(prefs.checked()))
+            assertEquals(at + 45 * MINUTE, nap.toAlarm(at, prefs).fixed)
+        }
+        assertEquals(nap, ambient.napDefaults)
     }
 
     @Test fun automaticStartsAlwaysLimitSensorAccessAndRegularNapsSkipSettlingAndDreamCues() {

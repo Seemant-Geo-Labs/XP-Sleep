@@ -12,6 +12,17 @@ class AlarmTest {
     private val alarm = Alarm(days = 127, smartMin = 15, minute = 420, title = "Weekdays",
         options = WakeOptions(backupAfterMin = 3, backupCount = 2, durationMin = 480, reminderMin = 15, smartStart = true))
 
+    @Test fun timerLabelsDistinguishNamedAndUnnamedAlarmsAndTests() {
+        for (title in listOf("", "   ", "Work")) {
+            val label = title.ifBlank { "Alarm" }
+            val base = Alarm(title = title, options = WakeOptions(backupAfterMin = 1))
+            assertEquals(label, base.label)
+            assertEquals("Snooze · $label", base.followUp(evening, true)?.label)
+            assertEquals("Backup · $label", base.backup(evening)?.label)
+            assertEquals("Test alarm", base.copy(kind = AlarmKind.TEST, fixed = evening).label)
+        }
+    }
+
     @Test fun newAlarmUsesDefaultsWithFreshIdentity() {
         val prefs = Preferences(alarmDefaults = alarm, bedtime = 1350, goalMin = 450).checked()
         val added = prefs.newAlarm()
@@ -109,6 +120,19 @@ class AlarmTest {
             alarm.copy(checkMin = -1), alarm.copy(fixed = evening), alarm.copy(parent = "not an id"),
             alarm.copy(count = 21), alarm.copy(backupTurn = 4), alarm.copy(kind = AlarmKind.NAP, fixed = 0),
         ).forEach { assertThrows(IllegalArgumentException::class.java) { it.checked() } }
+    }
+
+    @Test fun flipsInEitherDirectionRequireAStableFaceEvenAtTheThreshold() {
+        for (side in listOf(-1f, 1f)) {
+            val detector = FlipDetector()
+            assertFalse(detector.update(0, side * 7.5f))
+            assertFalse(detector.update(450, side * 12f))
+            assertFalse(detector.update(500, side * -12.1f))
+            assertFalse(detector.update(950, side * -12.1f))
+            assertFalse(detector.update(1000, side * -12f))
+            assertFalse(detector.update(1449, side * -7.5f))
+            assertTrue(detector.update(1450, side * -7.5f))
+        }
     }
 
     @Test fun flipToSnoozeRequiresStableOppositeFaces() {

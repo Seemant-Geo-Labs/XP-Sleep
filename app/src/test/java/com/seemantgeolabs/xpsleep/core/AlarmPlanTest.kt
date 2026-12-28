@@ -29,6 +29,9 @@ class AlarmPlanTest {
         }
         val next = both.withAlarm(draft, at, at + DELIVERY_GRACE + 1, zone)
         assertEquals(draft.copy(date = date.plusDays(1).toEpochDay()), next.first())
+        val unarmed = both.withAlarm(draft, null, at, zone)
+        assertEquals(next, unarmed)
+        assertEquals(at + DAY, unarmed.first().next(at, zone))
     }
 
     @Test fun recoveredQueueIncludesOnlyPreviouslyScheduledRecentDeadlines() {
@@ -91,6 +94,19 @@ class AlarmPlanTest {
         val changedZone = alarms.plan(listOf(nap), at, at + MINUTE, zone, overdue.deadlines)
         assertEquals(Due(nap, at), changedZone.next)
         assertEquals(mapOf(weekly.id to at + DAY, nap.id to at), changedZone.deadlines)
+    }
+
+    @Test fun staleTimesCannotJoinAnUnrelatedBroadcastOrRetainAnUnarmedAlarm() {
+        val due = Due(regular, at)
+        val alarms = listOf(regular, second, nap)
+        for (stale in listOf(at - 1, at + 1, at + MINUTE + 1)) {
+            val deadlines = mapOf(second.id to stale, nap.id to stale)
+            assertEquals(listOf(due), alarms.arrivals(due, at + MINUTE, false, zone, deadlines))
+        }
+        val renamed = regular.copy(title = "Tomorrow")
+        val pending = alarms.withAlarm(renamed, null, at, zone)
+        assertEquals(date.plusDays(1).toEpochDay(), pending.first().date)
+        assertEquals(renamed, alarms.withAlarm(renamed, at, at, zone).first())
     }
 
     @Test fun metadataChangesToDisabledParentsPreserveTheirActiveSnoozes() {

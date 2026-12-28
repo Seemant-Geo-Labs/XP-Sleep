@@ -82,6 +82,7 @@ class TrackingPauseTest {
         assertFalse(run.copy(prefs = prefs.copy(timerOnly = true)).detectFlip)
         assertTrue(prefs.forSession(true, false, false).flipPause)
         assertTrue(prefs.forSession(false, true, false).flipPause)
+        assertFalse(Preferences().forSession(false, true, true).flipPause)
         assertFalse(prefs.copy(motion = false).forSession(false, true, true).flipPause)
         assertFalse(prefs.copy(timerOnly = true).forSession(false, false, false).flipPause)
         val restore = RestoreOptions(preferences = true)
@@ -100,6 +101,7 @@ class TrackingPauseTest {
         assertEquals(299, early.pausedSeconds())
         assertEquals(markers.subList(1, 3), early.events)
         val exact = Analysis.finish(paused, end, emptyList(), markers)
+        assertTrue(paused.pendingPause(end, emptyList(), markers).isEmpty())
         assertEquals(300, exact.pausedSeconds())
         assertEquals(Event(end, EventType.RESUME, "Timed pause ended"), exact.events.last())
         val late = Analysis.finish(paused, end + HOUR, emptyList(), markers)
@@ -142,6 +144,11 @@ class TrackingPauseTest {
         assertEquals(0, long.night.unknownSec)
         val inputs = List(MAX_SAMPLES) { Sample(start + it * 1000L, 1, Phase.PAUSED) }
         assertEquals(inputs, Analysis.finish(paused, start + MAX_NIGHT, inputs, events).samples)
+        val lastSlot = inputs.dropLast(1)
+        val finalPause = Sample(start + lastSlot.size * 1000L, 86_400, Phase.PAUSED)
+        assertEquals(listOf(finalPause), paused.pendingPause(start + MAX_NIGHT, lastSlot, events))
+        assertEquals(listOf(Sample(start, 1, Phase.PAUSED)), paused.pendingPause(start + 1000, emptyList(), events))
+        assertTrue(paused.pendingPause(start + 999, emptyList(), events).isEmpty())
         val short = Analysis.finish(paused, start + 1999, emptyList(), events)
         assertEquals(listOf(Sample(start, 1, Phase.PAUSED)), short.samples)
     }

@@ -21,6 +21,12 @@ class WakeCheckTest {
         assertTrue(legacy.checked().canConfirm(at))
         assertNull(legacy.checkOpensAt)
         assertNull(legacy.followUp(at + 1, false))
+        val noWindow = first.copy(checkMin = 0)
+        assertNull(noWindow.checkOpensAt)
+        assertTrue(noWindow.canConfirm(at))
+        val incomplete = first.copy(fixed = null)
+        assertFalse(incomplete.canConfirm(at))
+        assertNull(PendingChecks(listOf(incomplete), at).first)
         assertNull(Alarm().followUp(at, false))
         assertNull(alarm.copy(kind = AlarmKind.TEST, fixed = at).followUp(at, false))
     }
