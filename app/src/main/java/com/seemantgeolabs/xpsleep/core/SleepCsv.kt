@@ -1,9 +1,7 @@
 package com.seemantgeolabs.xpsleep.core
 
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
-import java.io.PushbackReader
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -52,7 +50,7 @@ object SleepCsv {
     }
 
     fun read(input: InputStream, accept: (Session) -> Unit): String {
-        val rows = rows(input).filter { row -> row.any { it.isNotBlank() } }.iterator()
+        val rows = generateSequence(CsvRecords(input)::readRow).filter { row -> row.any { it.isNotBlank() } }.iterator()
         require(rows.hasNext()) { "The CSV is empty." }
         val first = rows.next().map { it.trim().lowercase(Locale.ROOT) }
         require("xp_timeline_version" !in first) {
@@ -244,75 +242,4 @@ object SleepCsv {
             }
             Event(event.at, kind, raw)
         }.sortedBy { it.at }
-
-    /** Stream quoted CSV records, including embedded newlines and escaped quotes. */
-    private fun rows(input: InputStream): Sequence<List<String>> = sequence {
-        val source = InputStreamReader(input, Charsets.UTF_8.newDecoder())
-        val csv = CsvReader(PushbackReader(source.buffered()))
-        while (true) {
-            val row = csv.readRow() ?: break
-            yield(row)
-        }
-    }
-}
-
-private class CsvReader(private val reader: PushbackReader) {
-    private var count = 0L
-    private var quoted = false
-    private var closed = false
-    private val cell = StringBuilder()
-
-    fun readRow(): List<String>? {
-        val fields = mutableListOf<String>()
-        val start = count
-        while (true) {
-            val char = reader.read()
-            if (char == -1) return finish(fields)
-            if (++count == 1L && char == 0xfeff) continue
-            require(count - start <= 2_000_000 && cell.length <= 65_536 && fields.size < 20_000) { "CSV row is too large." }
-            require(count <= Archive.MAX_BYTES) { "CSV is too large." }
-            val c = char.toChar()
-            when {
-                quoted -> quotedChar(c)
-                c == ',' || c == '\r' || c == '\n' -> {
-                    fields.add(takeCell())
-                    if (c != ',') return fields
-                }
-                else -> regularChar(c)
-            }
-        }
-    }
-
-    private fun finish(fields: List<String>): List<String>? {
-        require(!quoted) { "The CSV ends inside a quoted field." }
-        require(cell.length <= 65_536) { "CSV field is too large." }
-        return if (cell.isNotEmpty() || fields.isNotEmpty() || closed) fields + takeCell() else null
-    }
-
-    private fun takeCell(): String {
-        val value = cell.toString()
-        cell.clear()
-        closed = false
-        return value
-    }
-
-    private fun regularChar(c: Char) {
-        if (c == '"') {
-            require(cell.isEmpty() && !closed) { "Unexpected quote in the CSV." }
-            quoted = true
-        } else {
-            require(!closed || c.isWhitespace()) { "Unexpected text after a CSV quote." }
-            if (!closed) cell.append(c)
-        }
-    }
-
-    private fun quotedChar(c: Char) {
-        if (c != '"') { cell.append(c); return }
-        val look = reader.read()
-        if (look == '"'.code) cell.append('"') else {
-            if (look >= 0) reader.unread(look)
-            quoted = false
-            closed = true
-        }
-    }
 }
