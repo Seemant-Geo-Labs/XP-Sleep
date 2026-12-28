@@ -35,7 +35,8 @@ class PlaylistTest {
         assertTrue(longest.isDocument())
         val rejected = listOf("", "/sdcard/file.mp3", "file:///private/test.wav", "https://music.example/audio",
             "content:///root", "content://user@host/song", "content://a", "content://a/%ZZ", "content://a/\n",
-            "content://a/domain with spaces", "content://", longest + "x")
+            "content://a/domain with spaces", "content://", "content://%20/song",
+            "content://a?track=1", "content://a#fragment", longest + "x")
         for (value in rejected) {
             assertFalse(value, value.isDocument())
             invalid { Playlist(listOf(value)).checked() }

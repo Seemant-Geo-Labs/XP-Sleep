@@ -85,6 +85,19 @@ class TrendComparisonTest {
         assertEquals(PeriodMean(2, 180.0), TrendMetric.BED.meanOf(listOf(0.0, 360.0), 2))
     }
 
+    @Test fun clockDifferencesTakeTheShorterRouteAcrossMidnightInEitherDirection() {
+        val after = PeriodMean(2, 15.0)
+        val before = PeriodMean(3, 1430.0)
+        for (metric in listOf(TrendMetric.BED, TrendMetric.WAKE)) {
+            assertEquals(25.0, metric.difference(after, before), 0.0)
+            assertEquals(-25.0, metric.difference(before, after), 0.0)
+            assertEquals(0.0, metric.difference(before, before), 0.0)
+            assertEquals(-720.0, metric.difference(after, PeriodMean(2, 735.0)), 0.0)
+            assertEquals(-720.0, metric.difference(PeriodMean(2, 735.0), after), 0.0)
+        }
+        assertEquals(-1415.0, TrendMetric.SLEEP.difference(after, before), 0.0)
+    }
+
     @Test fun tagGroupsUseTheMainNightsEvenWhenTheNapsHaveOtherTags() {
         val walk = listOf("Walk")
         val data = trend(

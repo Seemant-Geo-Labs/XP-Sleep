@@ -129,6 +129,8 @@ class TimelineTest {
         assertEquals(1, b.night.totalSec)
         val short = Analysis.finish(run, start + 1999, tiny, emptyList())
         illegal { Timeline.split(short, 1) }
+        val early = tiny.first().copy(at = start + 999)
+        illegal { Timeline.split(saved.copy(samples = listOf(tiny.first(), early)), 1) }
         assertTrue(Timeline.merge(a.copy(night = a.night.copy(excluded = true)), b).night.excluded)
         assertTrue(Timeline.merge(a, b.copy(night = b.night.copy(excluded = true))).night.excluded)
         assertFalse(Timeline.compatible(a.night.copy(source = Source.MANUAL), b.night))

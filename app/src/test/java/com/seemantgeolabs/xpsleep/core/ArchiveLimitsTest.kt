@@ -169,6 +169,18 @@ class ArchiveLimitsTest {
         assertFalse(Wav.valid(expected + byteArrayOf(0, 0)))
     }
 
+    @Test fun aRecordingThatGrowsAfterTheSizeCheckCannotBeExportedAsAPartialClip() {
+        Wav.save(clip, shortArrayOf(72, 43))
+        val checkedSize = clip.length()
+        val changed = object : File(clip.path) {
+            override fun length() = checkedSize
+        }
+        clip.appendBytes(byteArrayOf(24, 1))
+        assertTrue(Wav.valid(clip.readBytes().copyOf(checkedSize.toInt())))
+        invalid { Wav.read(changed) { fail("Exported only the original prefix.") } }
+        assertEquals(checkedSize + 2, clip.length())
+    }
+
     @Test fun reviewedEntriesCannotChangeIdentityBeforeRestore() {
         Archive.prepare(backup(single).inputStream(), cache).use { batch ->
             invalid { batch.session(single.night.copy(id = "other")) }

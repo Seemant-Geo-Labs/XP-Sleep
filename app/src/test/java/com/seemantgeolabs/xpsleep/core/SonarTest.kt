@@ -63,6 +63,16 @@ class SonarTest {
         assertEquals(0, sonar.process(turn).movement)
     }
 
+    @Test fun anUntimedFrameKeepsTheSignalButBreaksTheClockComparison() {
+        val sonar = Sonar(19_000)
+        val stable = tone(19_000, 2000.0)
+        val shifted = tone(19_000, 2000.0, 0.03)
+        assertEquals(0, sonar.process(stable, 1000).movement)
+        assertEquals(6, sonar.process(shifted).movement)
+        assertEquals(5, sonar.process(shifted, 9000).movement)
+        assertEquals(0, sonar.process(stable, 10_000).movement)
+    }
+
     @Test fun rollingRespirationNeedsThirtySecondsOfContinuousUsableEcho() {
         val sonar = Sonar(19_000)
         val waves = envelope(15).take(100).map { tone(19_000, it) }

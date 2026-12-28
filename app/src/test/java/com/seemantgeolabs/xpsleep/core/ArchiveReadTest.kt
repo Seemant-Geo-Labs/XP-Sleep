@@ -92,6 +92,16 @@ class ArchiveReadTest {
         reject(incomplete, "Damaged backup entry.")
     }
 
+    @Test fun theHistorySizeLimitAppliesBeforeExtractionEvenWhenCompressed() {
+        val message = "The sleep history CSV must contain data and fit within 1 GiB."
+        reject(zip("sleep-export.csv" to ""), message)
+        val historyZip = zip("sleep-export.csv" to history)
+        historyZip.directory().putInt(24, Archive.MAX_BYTES.toInt() + 1)
+        reject(historyZip, message)
+        historyZip.directory().putInt(24, Archive.MAX_BYTES.toInt())
+        reject(historyZip, "Damaged backup entry.")
+    }
+
     @Test fun aRepeatedManifestCannotSilentlyReplaceTheFirstOne() {
         val repeated = zip("manifest.json" to manifest, "manifest.jso2" to manifest)
         val index = repeated.directory()

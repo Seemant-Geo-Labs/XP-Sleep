@@ -198,7 +198,7 @@ object Archive {
         val entry = requireNotNull(archive.entries().asSequence().singleOrNull {
             it.name.substringAfterLast('/').equals("sleep-export.csv", ignoreCase = true)
         }) { "Choose an XP-Sleep backup or a ZIP containing one sleep-export.csv." }
-        require(entry.size in 1..MAX_BYTES)
+        require(entry.size in 1..MAX_BYTES) { "The sleep history CSV must contain data and fit within 1 GiB." }
         val csv = File(batch.dir, "sleep-export.csv")
         csv.outputStream().use { archive.extract(entry, it) }
         val format = csv.inputStream().use { SleepCsv.read(it, batch::stage) }
