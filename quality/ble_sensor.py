@@ -17,6 +17,8 @@ class Peripheral:
     address: str
     heart: bool
     oxygen: bool
+    battery: int | None = None
+    loose_contact: bool = False
 
     def advertisement(self) -> bytes:
         name = self.name.encode("ascii")
@@ -26,9 +28,10 @@ class Peripheral:
 
 
 PROFILES = {
-    "band": Peripheral("XP Test Band", "EC:56:01:02:03:04", True, True),
-    "strap": Peripheral("XP Test Strap", "EC:56:11:12:13:14", True, False),
-    "oximeter": Peripheral("XP Test O2", "EC:56:21:22:23:24", False, True),
+    "band": Peripheral("XP Test Band", "EC:56:01:02:03:04", True, True, 83),
+    "strap": Peripheral("XP Test Strap", "EC:56:11:12:13:14", True, False, 61),
+    "oximeter": Peripheral("XP Test O2", "EC:56:21:22:23:24", False, True, 12),
+    "contact": Peripheral("XP Fit Test", "EC:56:31:32:33:34", True, True, loose_contact=True),
 }
 
 # 60 bpm, alternating 1000 and 980 ms RR intervals; RMSSD rounds to 20 ms.
@@ -61,6 +64,10 @@ async def advertise(profile: Peripheral, duration: int, ready: asyncio.Event,
             device.add_service(Service("180D", [heart]))
         if profile.oxygen:
             device.add_service(Service("1822", [oxygen, spot]))
+        if profile.battery is not None:
+            level = Characteristic("2A19", Characteristic.Properties.READ,
+                                   Characteristic.Permissions.READABLE, bytes([profile.battery]))
+            device.add_service(Service("180F", [level]))
         await device.power_on()
         try:
             await device.start_advertising(auto_restart=True, advertising_data=profile.advertisement())
@@ -71,7 +78,10 @@ async def advertise(profile: Peripheral, duration: int, ready: asyncio.Event,
             for second in range(duration):
                 await asyncio.sleep(1)
                 if profile.heart:
-                    await device.notify_subscribers(heart, HEART)
+                    # A single rejected reading follows every valid packet. Also exercise
+                    # repeated contact loss while the band's independent PLX service runs.
+                    if not profile.loose_contact or second % 12 < 6:
+                        await device.notify_subscribers(heart, HEART)
                     await device.notify_subscribers(heart, INVALID_CONTACT)
                 if profile.oxygen:
                     await device.notify_subscribers(oxygen, plx)

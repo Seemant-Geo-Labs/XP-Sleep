@@ -43,7 +43,7 @@ class SensorTest(IsolatedAsyncioTestCase):
         ready = asyncio.Event()
         with (patch.object(sensor, "open_transport", return_value=MagicMock()) as start,
               patch.object(Device, "with_hci", return_value=device), patch("asyncio.sleep", new_callable=AsyncMock)):
-            await sensor.advertise(profile, 6, ready)
+            await sensor.advertise(profile, 13, ready)
         self.assertTrue(ready.is_set())
         start.assert_awaited_once_with("android-netsim:name=" + profile.name.replace(" ", ""))
         advertisement = profile.advertisement()
@@ -52,13 +52,22 @@ class SensorTest(IsolatedAsyncioTestCase):
         self.assertEqual(profile.heart, b"\x0d\x18" in advertisement)
         self.assertEqual(profile.oxygen, b"\x22\x18" in advertisement)
         device.start_advertising.assert_awaited_once_with(auto_restart=True, advertising_data=advertisement)
-        self.assertEqual(int(profile.heart) + int(profile.oxygen), device.add_service.call_count)
+        services = [args.args[0] for args in device.add_service.call_args_list]
+        self.assertEqual(int(profile.heart) + int(profile.oxygen) + int(profile.battery is not None), len(services))
+        if profile.battery is not None:
+            characteristic, = services[-1].characteristics
+            self.assertEqual(Characteristic.Properties.READ, characteristic.properties)
+            self.assertEqual(Characteristic.Permissions.READABLE, characteristic.permissions)
+            self.assertEqual(bytes([profile.battery]), characteristic.value)
         readings = [args.args[1] for args in device.notify_subscribers.await_args_list]
         plx = bytes((0, 97, 0, 79, 0))
-        self.assertEqual(6 * profile.heart, readings.count(sensor.HEART))
-        self.assertEqual(6 * profile.heart, readings.count(sensor.INVALID_CONTACT))
-        self.assertEqual(6 * profile.oxygen, readings.count(plx))
-        self.assertEqual([plx] * (2 * profile.oxygen), [c.args[1] for c in device.indicate_subscribers.await_args_list])
+        self.assertEqual((7 if profile.loose_contact else 13) * profile.heart, readings.count(sensor.HEART))
+        self.assertEqual(13 * profile.heart, readings.count(sensor.INVALID_CONTACT))
+        self.assertEqual(13 * profile.oxygen, readings.count(plx))
+        self.assertEqual([plx] * (3 * profile.oxygen), [c.args[1] for c in device.indicate_subscribers.await_args_list])
+        if profile.loose_contact:
+            valid = [sensor.HEART, sensor.INVALID_CONTACT, plx]
+            self.assertEqual(valid * 6 + [sensor.INVALID_CONTACT, plx] * 6 + valid, readings)
         device.power_off.assert_awaited_once()
 
     async def test_cancelling_the_fixture_powers_down_the_controller(self) -> None:

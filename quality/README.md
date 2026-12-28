@@ -40,9 +40,11 @@ python -m pip install bumble==0.0.236 grpcio==1.86.1
 python quality/ble_test.py --serial emulator-5576
 ```
 
-The script installs the APKs and runs five cases in sequence. Use `--profile band`, `--profile strap`, `--profile oximeter`, `--profile pair` or `--profile reconnect` to select one. Add `--coverage` after a primary run to include the Bluetooth results in `:app:combinedCoverage`. The tests cover discovery, live readings, pause and resume, saving a report, privacy and forgetting accessories. The reconnect case drops each connection in turn and verifies that Android keeps receiving readings from the other device during the 30-second retry period.
+The script installs the APKs and runs six cases in sequence. Use `--profile` with `band`, `strap`, `oximeter`, `contact`, `pair` or `reconnect` to select one. Add `--coverage` after a primary run to include the Bluetooth results in `:app:combinedCoverage`. The tests cover discovery, live readings, pause and resume, saving a report, privacy and forgetting accessories. The reconnect case drops each connection in turn and verifies that Android keeps receiving readings from the other device during the 30-second retry period.
 
 The strap and combined band send 60 bpm with alternating beat intervals that round to 20 ms RMSSD. Every Pulse Oximeter service sends 79 bpm and 97% oxygen. This deliberate disagreement catches accidental pulse averaging. Test both services on the same band and on a strap and oximeter connected at the same time. Only the standalone oximeter should supply 79 bpm.
+
+The band reports 83% battery, the strap 61% and the oximeter 12%. The contact case omits the Battery Service, alternates six seconds of usable beats with six seconds of reported contact loss and keeps transmitting oxygen. A single rejected packet follows every valid heart reading. `BeatContinuityTest` checks gaps within packets, between packets and across connections.
 
 ## Code quality
 

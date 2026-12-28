@@ -23,7 +23,7 @@ class BluetoothTest {
 
     @Test fun energyFieldIsSkippedAndIntervalsAreInMilliseconds() {
         val intervals = bytes(0, 0, 245, 0, 246, 0, 0, 2, 0, 4, 0, 12, 1, 12)
-        val expected = HeartReading(62, listOf(240, 500, 1000, 3000))
+        val expected = HeartReading(62, listOf(240, 500, 1000, 3000), breaks = setOf(0, 4))
         assertEquals(expected, BioSignals.heart(bytes(0x1f, 62, 0, 0xff, 0x7f) + intervals))
         assertEquals(expected, BioSignals.heart(bytes(0x10, 62) + intervals))
         assertNull(BioSignals.rmssd(emptyList()))
@@ -31,6 +31,25 @@ class BluetoothTest {
         assertEquals(0, BioSignals.rmssd(listOf(1000, 1000, 1000)))
         assertEquals(71, BioSignals.rmssd(listOf(800, 900, 900)))
         assertEquals(2760, BioSignals.rmssd(listOf(240, 3000, 240)))
+    }
+
+    @Test fun onlyWellFormedContactReportsCanClearThePulse() {
+        for (invalid in listOf(bytes(), bytes(4), bytes(5, 0), bytes(4, 70, 0), bytes(12, 65, 4),
+            bytes(20, 60), bytes(20, 0, 0), bytes(29, 72, 0, 0, 0, 1))) {
+            assertFalse(BioSignals.noContact(invalid))
+            assertNull(BioSignals.heart(invalid))
+        }
+        for (missing in listOf(bytes(4, 0), bytes(5, 60, 0), bytes(12, 0, 0, 0), bytes(29, 72, 0, 0, 0, 1, 0))) {
+            assertTrue(BioSignals.noContact(missing))
+            assertNull(BioSignals.heart(missing))
+        }
+        for (value in listOf(0, 2, 6)) assertFalse(BioSignals.noContact(bytes(value, 0)))
+    }
+
+    @Test fun theBatteryServiceMustSendExactlyOnePercentageByte() {
+        for (value in 0..255) assertEquals(value.takeIf { it <= 100 }, BioSignals.battery(bytes(value)))
+        assertNull(BioSignals.battery(bytes()))
+        assertNull(BioSignals.battery(bytes(50, 0)))
     }
 
     @Test fun plxIndependentValuesAndReservedSfloatCodes() {

@@ -2,32 +2,47 @@ package com.seemantgeolabs.xpsleep.core
 
 import kotlin.math.*
 
-data class HeartReading(val bpm: Int?, val intervals: List<Int> = emptyList(), val oxygen: Int? = null)
+data class HeartReading(
+    val bpm: Int?,
+    val intervals: List<Int> = emptyList(),
+    val oxygen: Int? = null,
+    /** Number of usable RR intervals before each gap, including leading and trailing gaps. */
+    val breaks: Set<Int> = emptySet(),
+)
 
 /** Bluetooth SIG Heart Rate Measurement and PLX Continuous/Spot-check Measurement. */
 object BioSignals {
     private fun ByteArray.u8(i: Int) = this[i].toInt() and 255
     private fun ByteArray.u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
 
-    fun heart(data: ByteArray): HeartReading? {
+    private fun intervalStart(data: ByteArray): Int? {
         if (data.size < 2) return null
         val flags = data.u8(0)
-        if (flags and 6 == 4) return null // Sensor reports no skin contact.
-        val wide = flags and 1 != 0
-        if (wide && data.size < 3) return null
-        val bpm = if (wide) data.u16(1) else data.u8(1)
+        val start = (if (flags and 1 != 0) 3 else 2) + (if (flags and 8 != 0) 2 else 0)
+        val extra = data.size - start
+        if (flags and 16 == 0) return start.takeIf { extra == 0 }
+        return start.takeIf { extra >= 2 && extra % 2 == 0 }
+    }
+
+    internal fun noContact(data: ByteArray) = intervalStart(data) != null && data.u8(0) and 6 == 4
+
+    internal fun battery(data: ByteArray) = data.singleOrNull()?.toInt()?.takeIf { it in 0..100 }
+
+    fun heart(data: ByteArray): HeartReading? {
+        var index = intervalStart(data) ?: return null
+        val flags = data.u8(0)
+        if (flags and 6 == 4) return null
+        val bpm = if (flags and 1 != 0) data.u16(1) else data.u8(1)
         if (bpm !in 20..250) return null
-        var index = (if (wide) 3 else 2) + (if (flags and 8 != 0) 2 else 0)
-        if (index > data.size) return null
-        if (flags and 16 == 0) return HeartReading(bpm)
-        if (index == data.size || (data.size - index) % 2 != 0) return null
+        if (index == data.size) return HeartReading(bpm)
         val rr = mutableListOf<Int>()
+        val gaps = mutableSetOf<Int>()
         while (index < data.size) {
             val ms = (data.u16(index) * 1000.0 / 1024).roundToInt()
-            if (ms in 240..3000) rr += ms
+            if (ms in 240..3000) rr += ms else gaps += rr.size
             index += 2
         }
-        return HeartReading(bpm, rr)
+        return HeartReading(bpm, rr, breaks = gaps)
     }
 
     private fun sfloat(bits: Int): Int? {
@@ -66,10 +81,7 @@ object BioSignals {
         return cursor <= data.size
     }
 
-    fun rmssd(rr: List<Int>): Int? {
-        if (rr.size < 3) return null
-        return sqrt(rr.zipWithNext { a, b -> (b - a).toDouble().pow(2) }.average()).roundToInt()
-    }
+    fun rmssd(rr: List<Int>): Int? = BeatDifferences().apply { include(rr) }.value
 }
 
 data class Echo(val movement: Int?, val snr: Int, val breaths: Int?)

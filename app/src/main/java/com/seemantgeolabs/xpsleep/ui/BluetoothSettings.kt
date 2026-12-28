@@ -43,6 +43,10 @@ internal fun BluetoothSettings(vm: SleepModel, prefs: Preferences) {
         "Add a separate oximeter to keep pulse and HRV on this sensor and measure oxygen on the other."
         else "Only the primary sensor supplies pulse and HRV. If either device disconnects, its readings stay blank.")
     else if (oxygen != null) Hint("Choose a primary sensor for pulse and HRV.")
+    if (prefs.usesBluetooth) {
+        Gap(8)
+        Hint("Test sensors shows battery levels and skin contact warnings when the device reports them.")
+    }
     Gap()
     SensorPicker(vm, prefs)
 }

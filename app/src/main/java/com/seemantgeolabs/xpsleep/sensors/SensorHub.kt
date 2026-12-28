@@ -25,6 +25,8 @@ data class Signals(
     val btStatus: String = "",
     val lightStatus: String = "",
     val oxygenStatus: String = "",
+    val sensorBattery: Int? = null,
+    val oximeterBattery: Int? = null,
 )
 
 private class Values {
@@ -51,8 +53,9 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     private var lastMotion = 0L
     private var lastEcho = 0L
     private var lastPulse = 0L
-    private var lastInterval = 0L
-    private var freshIntervals = false
+    private var missedContact = 0
+    private var sensorBattery: Int? = null
+    private var oximeterBattery: Int? = null
     private var lastOxygen = 0L
     private var lastDb = 0L
     private var motion = 0
@@ -63,7 +66,7 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     private var oxygen = 0
     private var lux: Int? = null
     private var db = 0
-    private val intervals = ArrayDeque<Int>()
+    private val beats = BeatHistory()
     private var snore = 0
     private var checkedSnoring = false
     private val evidence = ActivityEvidence()
@@ -136,26 +139,45 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     @Synchronized fun pulse(value: HeartReading) {
         val time = SystemClock.elapsedRealtime()
         value.bpm?.let {
+            if (missedContact > 0) beats.interrupt()
+            missedContact = 0
             evidence.pulse(time)
             heart = it
             lastPulse = time
             pulses.add(it)
         }
         value.oxygen?.let { oxygen = it; lastOxygen = time; oxygens.add(it) }
-        if (value.intervals.isNotEmpty()) {
-            if (lastInterval == 0L || time - lastInterval > 5000) intervals.clear()
-            lastInterval = time
-            freshIntervals = true
-            value.intervals.forEach { intervals.addLast(it) }
-            while (intervals.size > 100) intervals.removeFirst()
-        }
+        beats.add(value, time)
+    }
+
+    /** One rejected packet breaks RR continuity. A second confirms loss of skin contact. */
+    @Synchronized internal fun noContact() {
+        evidence.pulseLost()
+        missedContact = minOf(2, missedContact + 1)
+        if (missedContact == 2) clearPulse()
+    }
+
+    @Synchronized internal fun invalidBeats() {
+        evidence.pulseLost()
+        beats.interrupt()
+    }
+
+    @Synchronized internal fun battery(role: BleRole, percent: Int?) {
+        if (role == BleRole.OXYGEN) oximeterBattery = percent else sensorBattery = percent
+    }
+
+    private fun clearPulse() {
+        lastPulse = 0L
+        beats.interrupt()
     }
 
     /** Clear the live values from this link without losing readings already received in the interval. */
     @Synchronized internal fun lost(role: BleRole) {
+        battery(role, null)
         if (role.acceptsHeart()) {
-            lastPulse = 0
-            lastInterval = 0
+            missedContact = 0
+            evidence.pulseLost()
+            clearPulse()
         }
         if (role != BleRole.PULSE) lastOxygen = 0
     }
@@ -167,8 +189,9 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
         return Signals(
             motion.takeIf { fresh(lastMotion) }, sonar?.movement, sonar?.snr, sonar?.breaths, db.takeIf { fresh(lastDb) },
             lux, heart.takeIf { fresh(lastPulse, 15) }, oxygen.takeIf { fresh(lastOxygen, 60) },
-            BioSignals.rmssd(intervals).takeIf { fresh(lastInterval, 5) },
-            motionStatus, echoStatus, micStatus, btStatus, lightStatus, oxygenStatus,
+            beats.live(t), motionStatus, echoStatus, micStatus,
+            if (missedContact == 2) "No skin contact · check the fit" else btStatus,
+            lightStatus, oxygenStatus, sensorBattery, oximeterBattery,
         )
     }
 
@@ -176,12 +199,10 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
         val result = Sample(
             at, seconds, Phase.UNKNOWN,
             movement = motions.take(true), echo = echoes.take(true), db = noise.take(), lux = lights.take() ?: lux,
-            bpm = pulses.take(), oxygen = oxygens.take(), rmssd = if (freshIntervals) BioSignals.rmssd(intervals) else null,
+            bpm = pulses.take(), oxygen = oxygens.take(), rmssd = beats.take(rollingHrv),
             breaths = breaths.take(), snoreSec = snore.coerceAtMost(seconds), snoreMeasured = checkedSnoring,
             sparse = evidence.take(seconds),
         )
-        if (!rollingHrv) intervals.clear()
-        freshIntervals = false
         snore = 0
         checkedSnoring = false
         return result

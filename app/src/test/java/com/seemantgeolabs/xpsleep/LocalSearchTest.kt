@@ -35,6 +35,8 @@ class LocalSearchTest {
     @Test fun rankingIncludesAliasesAndOpensTheExactSection() {
         assertEquals("Sonar", search("SonaR").settings.first().target)
         assertEquals("Bluetooth sensor", search("  heart    rAte  ").settings.single().target)
+        assertEquals("Bluetooth sensor", search("oximeter battery").settings.single().target)
+        assertEquals("Bluetooth sensor", search("skin contact").settings.single().target)
         assertEquals("Dismissal task", search("qr").settings.single().target)
         assertEquals("Score and trends", search("cutoff").settings.single().target)
         assertEquals("Spreadsheet", search("export csv").settings.single().target)

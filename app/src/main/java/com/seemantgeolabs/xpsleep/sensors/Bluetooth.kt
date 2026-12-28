@@ -27,6 +27,8 @@ data class SensorDevice(val name: String, val address: String, val paired: Boole
 private fun uuid(code: String) = UUID.fromString("0000$code-0000-1000-8000-00805f9b34fb")
 private val heartService = uuid("180d")
 private val oximeterService = uuid("1822")
+private val batteryService = uuid("180f")
+private val batteryLevel = uuid("2a19")
 private val heart = uuid("2a37")
 private val spot = uuid("2a5e")
 private val continuous = uuid("2a5f")
@@ -124,7 +126,7 @@ internal class BleLink(
     @Volatile private var closed = false
     private var subscribed = 0
     private var heartSubscribed = false
-    private var hasData = false
+    private var receiving = false
     private val timeout = Runnable { if (!closed) retry("No readings yet") }
 
     private fun status(text: String) {
@@ -144,7 +146,7 @@ internal class BleLink(
             status("Connecting…")
             subscribed = 0
             heartSubscribed = false
-            hasData = false
+            receiving = false
             pending.clear()
             gatt = adapter.getRemoteDevice(input.address).connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             handler.postDelayed(timeout, 45_000)
@@ -198,6 +200,34 @@ internal class BleLink(
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             changed(g, c.uuid, value)
         }
+
+        @Deprecated("Callback for Android 12 and older")
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            @Suppress("DEPRECATION")
+            batteryRead(g, c.uuid, c.value, status)
+        }
+
+        override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+            batteryRead(g, c.uuid, value, status)
+        }
+    }
+
+    /** Optional reads come after all measurement subscriptions. A failed read leaves tracking alone. */
+    private fun readBattery(g: BluetoothGatt) {
+        if (closed || g !== gatt) return
+        val level = g.getService(batteryService)?.getCharacteristic(batteryLevel) ?: return
+        if (level.properties and BluetoothGattCharacteristic.PROPERTY_READ == 0) return
+        if (!runCatching { g.readCharacteristic(level) }.getOrDefault(false)) window.battery(input.role, null)
+    }
+
+    private fun batteryRead(g: BluetoothGatt, id: UUID, value: ByteArray?, status: Int) {
+        if (id != batteryLevel) return
+        val percent = if (status == BluetoothGatt.GATT_SUCCESS) value?.let(BioSignals::battery) else null
+        handler.post {
+            if (closed || g !== gatt) return@post
+            window.battery(input.role, percent)
+            if (percent != null) handler.postDelayed({ readBattery(g) }, 15 * 60_000L)
+        }
     }
 
     private fun changed(g: BluetoothGatt, id: UUID, value: ByteArray) {
@@ -205,36 +235,49 @@ internal class BleLink(
             heart -> BioSignals.heart(value)
             continuous, spot -> BioSignals.oximeter(value, spotCheck = id == spot)
             else -> null
-        } ?: return
+        }
+        val noContact = id == heart && data == null && BioSignals.noContact(value)
         handler.post {
-            if (!closed && g === gatt) {
-                val selected = input.role.reading(data, id == heart, heartSubscribed) ?: return@post
-                handler.removeCallbacks(timeout)
-                handler.postDelayed(timeout, 120_000)
-                hasData = true
+            if (closed || g !== gatt) return@post
+            if (data == null) {
+                if (id != heart || !heartSubscribed) return@post
+                if (!noContact) return@post window.invalidBeats()
+                window.noContact()
+            } else {
+                val reading = input.role.reading(data, id == heart, heartSubscribed) ?: return@post
+                window.pulse(reading)
                 status("Connected")
-                window.pulse(selected)
             }
+            receiving = true
+            handler.removeCallbacks(timeout)
+            handler.postDelayed(timeout, 120_000)
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun subscribe(g: BluetoothGatt) {
         while (pending.isNotEmpty()) {
             val c = pending.removeFirst()
             if (c.uuid != heart && !input.role.acceptsOximeter(heartSubscribed)) continue
-            val descriptor = c.getDescriptor(cccd) ?: continue
-            val mode = if (c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
-                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-            val started = runCatching {
-                if (!g.setCharacteristicNotification(c, true)) false
-                else if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(descriptor, mode) == BluetoothStatusCodes.SUCCESS
-                else { descriptor.value = mode; g.writeDescriptor(descriptor) }
-            }.getOrDefault(false)
-            if (started) return
+            if (enable(g, c)) return
         }
-        if (subscribed == 0) retry("Can’t subscribe to this sensor")
-        else if (!hasData) status("Connected · waiting for data")
+        if (subscribed == 0) return retry("Can’t subscribe to this sensor")
+        if (!receiving) status("Connected · waiting for data")
+        readBattery(g)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enable(g: BluetoothGatt, c: BluetoothGattCharacteristic): Boolean {
+        val descriptor = c.getDescriptor(cccd) ?: return false
+        val mode = when {
+            c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            c.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            else -> return false
+        }
+        return runCatching {
+            if (!g.setCharacteristicNotification(c, true)) false
+            else if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(descriptor, mode) == BluetoothStatusCodes.SUCCESS
+            else { descriptor.value = mode; g.writeDescriptor(descriptor) }
+        }.getOrDefault(false)
     }
 
     private fun disconnect() {

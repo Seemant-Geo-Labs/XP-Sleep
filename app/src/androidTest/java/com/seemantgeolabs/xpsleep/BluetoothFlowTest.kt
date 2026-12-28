@@ -18,7 +18,8 @@ class BluetoothFlowTest : TrackingFixture() {
     private enum class Accessory(val label: String, val address: String) {
         BAND("XP Test Band", "EC:56:01:02:03:04"),
         STRAP("XP Test Strap", "EC:56:11:12:13:14"),
-        OXIMETER("XP Test O2", "EC:56:21:22:23:24");
+        OXIMETER("XP Test O2", "EC:56:21:22:23:24"),
+        LOOSE("XP Fit Test", "EC:56:31:32:33:34");
 
         val sensor get() = BleSensor(label, address)
     }
@@ -27,6 +28,7 @@ class BluetoothFlowTest : TrackingFixture() {
         BAND(Accessory.BAND, 60, 97, 20),
         STRAP(Accessory.STRAP, 60, null, 20),
         OXIMETER(Accessory.OXIMETER, 79, 97, null),
+        CONTACT(Accessory.LOOSE, 60, 97, 20),
         PAIR(Accessory.STRAP, 60, 97, 20),
         RECONNECT(Accessory.STRAP, 60, 97, 20);
 
@@ -102,6 +104,13 @@ class BluetoothFlowTest : TrackingFixture() {
         sensor.oxygen?.let { waitFor("$it%") } ?: ui.onNodeWithText("Oxygen").assertDoesNotExist()
         waitFor("${sensor.first.label} · Connected")
         if (sensor.paired) waitFor("${Accessory.OXIMETER.label} · Connected")
+        when (sensor) {
+            Setup.BAND -> waitFor("Sensor battery · 83%")
+            Setup.STRAP, Setup.PAIR -> waitFor("Sensor battery · 61%")
+            Setup.OXIMETER -> waitFor("Sensor battery · 12% · Low")
+            else -> ui.onAllNodesWithText("Sensor battery", substring = true).assertCountEquals(0)
+        }
+        if (sensor.paired) waitFor("Oximeter battery · 12% · Low")
         ui.onNodeWithText("Stop test", substring = true).performClick()
         waitFor("Test results")
         assertNull(store.checkpoint())
@@ -116,6 +125,7 @@ class BluetoothFlowTest : TrackingFixture() {
         val id = requireNotNull(store.state.value.active).id
         expectSignals(sensor)
         if (sensor == Setup.RECONNECT) checkDisconnects()
+        if (sensor == Setup.CONTACT) checkLostContact()
         tap("Pause")
         waitFor("Resume")
         assertNull(values.bpm)
@@ -145,6 +155,14 @@ class BluetoothFlowTest : TrackingFixture() {
         shortcut("sleep")
         waitFor("Start sleep tracking")
         tap("Tracking setup")
+    }
+
+    private fun checkLostContact() {
+        ui.waitUntil("Sensor reports no contact", 16_000) { "contact" in values.btStatus }
+        assertNull(values.bpm)
+        assertNull(values.rmssd)
+        assertEquals(97, values.oxygen)
+        expectSignals(Setup.CONTACT, timeout = 12_000)
     }
 
     private fun checkDisconnects() {

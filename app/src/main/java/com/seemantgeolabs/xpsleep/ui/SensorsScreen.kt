@@ -201,16 +201,30 @@ fun SensorReadings(s: Signals, prefs: Preferences) {
     if (prefs.sonar) EchoReadings(s)
     if (prefs.noise) StatLine("Microphone level", number(s.db, " dBFS"))
     if (prefs.usesMic && s.micStatus.isNotEmpty() && s.micStatus != "Listening") Hint(s.micStatus, color = palette.tertiary)
+    if (prefs.usesBluetooth) BluetoothReadings(s, prefs)
+}
+
+@Composable
+private fun BluetoothReadings(s: Signals, prefs: Preferences) {
     if (prefs.bleAddress.isNotEmpty()) {
-        StatLine("Heart rate", number(s.bpm, " bpm"))
-        if (s.rmssd != null) StatLine("HRV · RMSSD", number(s.rmssd, " ms"))
-        if (prefs.oximeter == null && s.oxygen != null) StatLine("Oxygen", number(s.oxygen, "%"))
+        StatLine("Heart rate", s.bpm?.let { "$it bpm" } ?: "—")
+        if (s.rmssd != null) StatLine("HRV · RMSSD", "${s.rmssd} ms")
+        if (prefs.oximeter == null && s.oxygen != null) StatLine("Oxygen", "${s.oxygen}%")
         Hint("${prefs.bleName.ifBlank { "Primary sensor" }} · ${s.btStatus}")
+        s.sensorBattery?.let { AccessoryBattery("Sensor", it) }
     }
     prefs.oximeter?.let {
-        StatLine("Oxygen", number(s.oxygen, "%"))
+        StatLine("Oxygen", s.oxygen?.let { level -> "$level%" } ?: "—")
         Hint("${it.name.ifBlank { "Oximeter" }} · ${s.oxygenStatus}")
+        s.oximeterBattery?.let { level -> AccessoryBattery("Oximeter", level) }
     }
+}
+
+@Composable
+private fun AccessoryBattery(name: String, percent: Int) {
+    val low = percent <= 15
+    val label = "$name battery · $percent%" + if (low) " · Low" else ""
+    Hint(label, color = if (low) palette.tertiary else palette.onSurfaceVariant)
 }
 
 @Composable
