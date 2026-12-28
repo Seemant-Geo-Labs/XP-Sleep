@@ -218,13 +218,25 @@ class SoundWindow(
         try { emit() } finally { release() }
     }
 
-    private fun release() {
-        closed = true
+    /** Keep the on-device model loaded, but never join audio across a measurement gap. */
+    internal fun discard() {
         pending = null
         capture?.fill(0)
         capture = null
+        length = 0
         before.fill(0)
+        written = 0
         analysis.fill(0)
+        offset = 0
+        last.clear()
+        quietWindows = 0
+        emptyWindows = 0
+        floor = -58.0
+    }
+
+    private fun release() {
+        closed = true
+        discard()
         classifier?.close()
         classifier = null
     }

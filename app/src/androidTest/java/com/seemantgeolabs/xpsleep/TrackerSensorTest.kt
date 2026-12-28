@@ -231,6 +231,55 @@ class TrackerSensorTest : TrackerFixture() {
         }
     }
 
+    @Test fun aRecordingStartedBeforeTheSettlingResetCannotReachTheJournal() = runBlocking {
+        val before = files
+        val options = Preferences(noise = true, clips = true, delayMin = 1)
+        val run = Running(now() - 80_000, options, clock = context.timebase())
+        tracker(run, mic = true).use { engine ->
+            engine.tick(run.start + 30_000)
+            val old = ShortArray(1600) { 9100 }
+            val queued = ShortArray(1600) { 4400 }
+            // The microphone worker may reach the deadline before the tracker resets its filters.
+            input.emit(Event(run.delayUntil, EventType.TALK), old)
+            yield()
+            input.emit(Event(run.delayUntil, EventType.DOOR), queued)
+            engine.tick(run.delayUntil)
+            val fresh = ShortArray(1600) { 1700 }
+            input.emit(Event(run.delayUntil + 1000, EventType.COUGH), fresh)
+            yield()
+            assertTrue(listOf(old, queued, fresh).all { clip -> clip.all { it.toInt() == 0 } })
+            val snapshot = requireNotNull(store.checkpoint())
+            assertEquals(listOf(EventType.START, EventType.COUGH), snapshot.events.map { it.type })
+            assertEquals(setOf(snapshot.events.last().clip + ".wav"), files - before)
+            assertNull(engine.finish(true, engine.time()))
+            assertEquals(before, files)
+        }
+    }
+
+    @Test fun aQueuedClipSurvivesAnOrdinaryUpdateButCannotCrossATrackingGap() = runBlocking {
+        val before = files
+        val run = Running(now() - 2 * MINUTE, Preferences(noise = true, clips = true), clock = context.timebase())
+        tracker(run, mic = true).use { engine ->
+            val first = ShortArray(1600) { 3000 }
+            input.emit(Event(run.start + 29_000, EventType.TALK), first)
+            engine.tick(run.start + 30_000)
+            yield()
+            val queued = ShortArray(1600) { 5000 }
+            val reset = run.start + 90_001
+            input.emit(Event(reset, EventType.DOOR), queued)
+            engine.tick(reset)
+            input.emit(Event(reset, EventType.COUGH), null)
+            yield()
+            val events = requireNotNull(store.checkpoint()).events
+            assertEquals(listOf(EventType.START, EventType.TALK, EventType.GAP, EventType.COUGH), events.map { it.type })
+            assertEquals(setOf(requireNotNull(events[1].clip) + ".wav"), files - before)
+            assertTrue(first.all { it.toInt() == 0 })
+            assertTrue(queued.all { it.toInt() == 0 })
+            assertNull(engine.finish(true, engine.time()))
+            assertEquals(before, files)
+        }
+    }
+
     @Test fun aDisabledOrDeniedMicrophoneCannotSaveInjectedAudio() = runBlocking {
         val before = files
         val original = Preferences(sonar = true, noise = true, clips = true, nudge = true)

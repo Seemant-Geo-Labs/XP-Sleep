@@ -5,6 +5,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.seemantgeolabs.xpsleep.audio.SoundClassifier
 import com.seemantgeolabs.xpsleep.audio.SoundWindow
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.sensors.AcousticFrames
+import com.seemantgeolabs.xpsleep.sensors.SensorWindow
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +15,7 @@ import org.junit.runner.RunWith
 class AudioPrivacyTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val levelOnly = SoundSettings(levels = SoundCategory.entries.associateWith { Sensitivity.OFF })
+    private val record = Preferences(noise = true, clips = true, soundDetection = levelOnly)
     private val signal = ShortArray(SoundClassifier.SIZE) { if (it % 2 == 0) 9000 else -9000 }
 
     private fun window(receive: (ShortArray) -> Unit) =
@@ -77,5 +80,81 @@ class AudioPrivacyTest {
         }
         val before = quiet.copyOfRange(quiet.size - (32_000 - signal.size), quiet.size)
         assertArrayEquals(before + signal + tail, received.single())
+    }
+
+    @Test fun settlingCannotLeakIntoTheNextClipOrSuppressTheFirstNewDetection() {
+        var elapsed = 0L
+        val readings = SensorWindow { elapsed }
+        val received = mutableListOf<ShortArray>()
+        val fresh = ShortArray(signal.size) { 7100 }
+        AcousticFrames(readings, 16_000, null).use { frames ->
+            frames.listen(context, record, { 100_000 + elapsed }) { event, pcm, revision ->
+                assertSame(readings.acousticRevision, revision)
+                assertEquals(EventType.NOISE, event.type)
+                assertEquals(101_960L, event.at)
+                received += requireNotNull(pcm)
+            }
+            frames.feed(signal, elapsed)
+            frames.feed(ShortArray(400) { -19 }, 40)
+            assertNotNull(readings.signals().db)
+            readings.discardInterval()
+            frames.feed(signal, 80)
+            assertNull(readings.signals().db)
+            elapsed = 1000
+            frames.feed(fresh.copyOfRange(0, fresh.size - 1), elapsed)
+            assertNull(readings.signals().db)
+            elapsed = 1960
+            frames.feed(shortArrayOf(fresh.last()), elapsed)
+            assertEquals(-13, readings.signals().db)
+            assertTrue(received.isEmpty())
+        }
+        assertArrayEquals(fresh, received.single())
+    }
+
+    @Test fun closingBeforeTheNextFrameCannotDeliverADiscardedClip() {
+        val readings = SensorWindow { 0L }
+        AcousticFrames(readings, 16_000, null).use { frames ->
+            frames.listen(context, record, ::now) { _, _, _ -> fail("Stale recording") }
+            frames.feed(signal, 0)
+            assertNotNull(readings.signals().db)
+            readings.discardInterval()
+        }
+        assertNull(readings.signals().db)
+    }
+
+    @Test fun aLongOrReversedMicrophoneGapDiscardsPartialAudioAndStartsANewWindow() {
+        for (gap in listOf(-1L, 999L, 1000L, 5000L)) {
+            val readings = SensorWindow { 0L }
+            val received = mutableListOf<ShortArray>()
+            val fresh = ShortArray(signal.size) { 6010 }
+            AcousticFrames(readings, 16_000, null).use { frames ->
+                frames.listen(context, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
+                frames.feed(signal, 1000)
+                frames.feed(fresh, 1000 + gap)
+            }
+            assertArrayEquals("Gap $gap", if (gap == 999L) signal + fresh else fresh, received.single())
+        }
+    }
+
+    @Test fun resettingTheSharedSonarStreamClearsTheDownsamplingFilterAndPreRoll() {
+        val readings = SensorWindow { 0L }
+        val received = mutableListOf<ShortArray>()
+        val first = ShortArray(Sonar.FRAME) { 8500 }
+        val silence = ShortArray(Sonar.FRAME)
+        val second = ShortArray(Sonar.FRAME) { 6400 }
+        AcousticFrames(readings, Sonar.RATE, Sonar(19_000)).use { frames ->
+            frames.listen(context, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
+            repeat(26) { frames.feed(first, it * 40L) }
+            readings.discardInterval()
+            frames.feed(first, 1040)
+            frames.stopSonar()
+            frames.feed(silence, 1080)
+            repeat(24) { frames.feed(second, 1120 + it * 40L) }
+        }
+        val clip = received.single()
+        assertEquals(16_000, clip.size)
+        assertTrue(clip.take(640).all { it.toInt() == 0 })
+        assertTrue(clip.last().toInt() in 6300..6500)
+        assertNull(readings.signals().echo)
     }
 }

@@ -51,7 +51,6 @@ internal class Tracker(
     private var cueJob: Job? = null
     private var hub: SensorSource? = null
     private var clipCount = events.count { it.clip != null }
-    private var generation = 0
     private var error: String? = null
     private var battery: Battery? = null
     var run = checkpoint.run
@@ -105,11 +104,13 @@ internal class Tracker(
     private fun connect() {
         if (!run.needsSensors) return
         val safe = if (allowMic) run.prefs else run.prefs.copy(noise = false, clips = false, nudge = false, sonar = false)
-        val token = ++generation
-        val sensors = factory.create(safe, ::time) { event, audio ->
+        val sensors = factory.create(safe, ::time) { event, audio, revision ->
             scope.launch {
                 try {
-                    if (generation == token && safe.noise) sound(event, audio?.takeIf { safe.clips })
+                    // A pause, gap or settling reset may have occurred while this callback was queued.
+                    if (safe.noise && revision === hub?.window?.acousticRevision) {
+                        sound(event, audio?.takeIf { safe.clips })
+                    }
                 } catch (_: Exception) {
                     error = "Couldn’t save a sound. Check free space."
                 }
@@ -127,13 +128,13 @@ internal class Tracker(
     private fun disconnect() {
         cueJob?.cancel()
         cueJob = null
-        generation++
-        hub?.close()
+        val sensors = hub
         hub = null
+        sensors?.close()
     }
 
     private fun sound(event: Event, audio: ShortArray?) {
-        if (events.size >= MAX_EVENTS - 50 || event.at < run.delayUntil) return
+        if (cursor < run.delayUntil || event.at < run.delayUntil || events.size >= MAX_EVENTS - 50) return
         val clip = audio?.takeIf { it.isNotEmpty() && clipCount < MAX_CLIPS && spaceForClip() }
         if (clip == null) add(event.copy(clip = null)) else saveClip(event, clip)
         if (event.type == EventType.SNORE) {
@@ -234,8 +235,8 @@ internal class Tracker(
 
     fun endSettling(at: Long = time()) {
         if (at !in cursor until run.delayUntil) return
-        closeInterval(at)
         run = run.copy(delayUntil = at)
+        if (at == cursor) hub?.window?.discardInterval() else closeInterval(at)
         store.append(run)
     }
 
@@ -258,25 +259,38 @@ internal class Tracker(
         }
         if (!run.needsSensors || at <= cursor) return
         if (at - cursor > MINUTE) return gap(at, cursor)
-        val limit = if (cursor < run.delayUntil) run.delayUntil else markers.endAt(cursor)
-        val boundary = limit?.takeIf { it <= at }
-        val seconds = (((boundary ?: at) - cursor) / 1000).toInt()
-        if (boundary != null && (seconds == 0 || at - boundary >= 1000)) {
-            // We know the marker or settling time. Readings from either side cannot be separated.
-            if (seconds > 0) save(Sample(cursor, seconds, Phase.UNKNOWN))
-            return gap(at, boundary)
+        val boundary = if (cursor < run.delayUntil) run.delayUntil else markers.endAt(cursor)
+        if (boundary != null && boundary <= at) {
+            if (!finishBoundary(at, boundary)) return
+        } else {
+            val seconds = ((at - cursor) / 1000).toInt()
+            if (seconds < 1 || (!force && seconds < 30)) return
+            save(seconds)
+            cursor += seconds * 1000
         }
-        if (seconds < 1 || (!force && boundary == null && seconds < 30)) return
-        val raw = hub?.window?.sample(cursor, seconds) ?: Sample(cursor, seconds, Phase.UNKNOWN)
-        save(raw)
-        cursor = boundary ?: (cursor + seconds * 1000)
         if (!force) smartActions(at)
     }
 
-    private fun save(raw: Sample) {
-        val data = when {
-            cursor < run.delayUntil -> Sample(cursor, raw.seconds, Phase.PAUSED)
-            else -> Analysis.classify(raw, samples, run.prefs, markers.at(cursor))
+    /** Return true only if the readings ended with the marker or settling period. */
+    private fun finishBoundary(at: Long, boundary: Long): Boolean {
+        val seconds = ((boundary - cursor) / 1000).toInt()
+        if (seconds == 0 || at - boundary >= 1000) {
+            // We know the marker or settling time. Readings from either side cannot be separated.
+            if (seconds > 0) save(seconds, mixed = true)
+            gap(at, boundary)
+            return false
+        }
+        // The first motion reading after settling needs its own gravity baseline.
+        if (cursor < run.delayUntil) hub?.window?.discardInterval()
+        save(seconds)
+        cursor = boundary
+        return true
+    }
+
+    private fun save(seconds: Int, mixed: Boolean = false) {
+        val data = if (cursor < run.delayUntil) Sample(cursor, seconds, Phase.PAUSED) else {
+            val raw = if (mixed) null else hub?.window?.sample(cursor, seconds)
+            Analysis.classify(raw ?: Sample(cursor, seconds, Phase.UNKNOWN), samples, run.prefs, markers.at(cursor))
         }
         store.append(run, data)
         samples += data

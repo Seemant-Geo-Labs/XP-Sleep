@@ -135,8 +135,8 @@ class Sonar(frequency: Int) {
     fun process(pcm: ShortArray, elapsed: Long? = null): Echo {
         require(pcm.size >= FRAME)
         val before = lastFrame
-        lastFrame = elapsed
         if (before != null && elapsed != null && elapsed - before !in 0 until 1000L) reset()
+        lastFrame = elapsed
         carrier.read(pcm)
         lower.read(pcm)
         upper.read(pcm)
@@ -161,9 +161,10 @@ class Sonar(frequency: Int) {
         return Echo(smooth.roundToInt(), snr, breath)
     }
 
-    private fun reset() {
+    internal fun reset() {
         frames = 0
         breath = null
+        lastFrame = null
     }
 }
 

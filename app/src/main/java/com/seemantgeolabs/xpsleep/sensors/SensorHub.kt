@@ -90,6 +90,9 @@ class SensorWindow(
     private val breaths = Values()
     private val noise = Values()
     private val lights = Values()
+    /** The microphone worker also owns rolling filters and may already be processing a frame. */
+    @Volatile internal var acousticRevision = AcousticRevision()
+        private set
     @Volatile var motionStatus = ""
     var echoStatus = ""
         @Synchronized set(value) {
@@ -138,8 +141,8 @@ class SensorWindow(
         lights.add(reading)
     }
 
-    @Synchronized fun echo(value: Echo, elapsed: Long = clock()) {
-        if (elapsed !in maxOf(intervalStart, lastEcho)..clock()) return
+    @Synchronized internal fun echo(value: Echo, elapsed: Long = clock(), revision: AcousticRevision = acousticRevision) {
+        if (revision !== acousticRevision || elapsed !in maxOf(intervalStart, lastEcho)..clock()) return
         echoCounter?.add(value)
         evidence.echo(value.movement != null)
         echo = value
@@ -148,7 +151,8 @@ class SensorWindow(
         value.breaths?.let(breaths::add)
     }
 
-    @Synchronized fun noise(value: Int, snoring: Boolean?) {
+    @Synchronized internal fun noise(value: Int, snoring: Boolean?, revision: AcousticRevision = acousticRevision) {
+        if (revision !== acousticRevision) return
         noise.add(value)
         db = value
         lastDb = clock()
@@ -244,6 +248,7 @@ class SensorWindow(
 
     /** Keep the connections open. No observation or gesture can carry over the interruption. */
     @Synchronized internal fun discardInterval() {
+        acousticRevision = AcousticRevision()
         intervalStart = clock()
         for (values in listOf(motions, echoes, pulses, oxygens, breaths, noise, lights)) values.reset()
         beats = BeatHistory()
@@ -283,14 +288,14 @@ internal interface SensorSource : Closeable {
 }
 
 internal fun interface SensorFactory {
-    fun create(prefs: Preferences, time: () -> Long, detection: (Event, ShortArray?) -> Unit): SensorSource
+    fun create(prefs: Preferences, time: () -> Long, detection: SoundDetection): SensorSource
 }
 
 internal class SensorHub(
     private val context: Context, private val prefs: Preferences,
     private val time: () -> Long = ::now,
     echoCounter: EchoCounter? = null,
-    private val event: (Event, ShortArray?) -> Unit,
+    private val event: SoundDetection,
 ) : SensorEventListener, SensorSource {
     private val manager = context.getSystemService(SensorManager::class.java)
     private val thread = HandlerThread("XP sensors")

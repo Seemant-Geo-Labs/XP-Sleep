@@ -130,7 +130,7 @@ class AcousticFlowTest : TrackingFixture() {
         val before = files
         if (allowed) checkEmulator() else {
             val window = SensorWindow()
-            Microphone(context, Preferences(sonar = true), window, ::now) { _, _ -> fail("No access") }.use { it.start() }
+            Microphone(context, Preferences(sonar = true), window, ::now) { _, _, _ -> fail("No access") }.use { it.start() }
             assertEquals("Microphone permission needed", window.micStatus)
         }
         val requested = store.configure { it.copy(sonar = true, noise = true) }

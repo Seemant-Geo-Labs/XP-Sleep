@@ -26,6 +26,8 @@ class ActivityTest {
         assertEquals(Phase.MOVING, label(sample(null, echo = 18)))
         assertEquals(Phase.MOVING, Analysis.classify(sample(100), quiet, Preferences(sensitivity = 1)).phase)
         assertEquals(Phase.AWAKE, Analysis.classify(sample(57), quiet, Preferences(sensitivity = 100)).phase)
+        assertEquals(Phase.STILL, Analysis.classify(sample(10), quiet, Preferences(sensitivity = 1)).phase)
+        assertEquals(Phase.QUIET, Analysis.classify(sample(5), quiet, Preferences(sensitivity = 100)).phase)
     }
 
     @Test fun stillnessAndPulseCompareOnlyToContiguousSamples() {
@@ -46,5 +48,28 @@ class ActivityTest {
         assertEquals(Phase.MOVING, label(sample(45, heart = 80), quiet.map { it.copy(bpm = null) }))
         assertEquals(Phase.QUIET, label(sample(null, heart = 73), quiet.map { it.copy(phase = Phase.PAUSED) }))
         assertEquals(emptyList<Sample>(), Analysis.contiguous(quiet, at + 8 * MINUTE))
+    }
+
+    @Test fun eightMinutesOfMeasurementsAreUsableUntilTheyAgeOutOrMeetAnInterruption() {
+        val eight = (8 downTo 1).map { Sample(at - it * MINUTE, 60, Phase.QUIET, movement = 3) }
+        val nine = listOf(eight.first().copy(at = at - 9 * MINUTE)) + eight
+        assertEquals(eight, Analysis.contiguous(nine, at))
+        assertEquals(eight.drop(1), Analysis.contiguous(nine, at + 1))
+        assertEquals(eight, Analysis.quietPeriod(nine, at))
+        val broken = nine.mapIndexed { i, sample -> if (i == 4) sample.copy(phase = Phase.UNKNOWN) else sample }
+        assertEquals(eight.takeLast(4), Analysis.contiguous(broken, at))
+        assertEquals(eight.takeLast(4), Analysis.quietPeriod(broken, at))
+        assertEquals(eight.takeLast(4), Analysis.quietPeriod(broken.map {
+            if (it.phase == Phase.UNKNOWN) it.copy(phase = Phase.MOVING) else it
+        }, at))
+    }
+
+    @Test fun activityCanTriggerAtTheFirstMillisecondOfTheWindowButNeverAtTheDeadline() {
+        val history = quiet + sample(95).copy(phase = Phase.AWAKE)
+        val end = at + 30_000
+        val alarm = Alarm(smartMin = 15)
+        for ((interval, valid) in listOf(15 * MINUTE + 1 to false, 15 * MINUTE to true, 1L to true, 0L to false)) {
+            assertEquals(valid, Analysis.smartWake(Due(alarm, end + interval), end, history))
+        }
     }
 }

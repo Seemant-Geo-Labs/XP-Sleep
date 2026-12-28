@@ -53,9 +53,11 @@ XP-Sleep remembers file references. Keep the original audio on your phone. Remov
 
 ## Wake up
 
-**Sleep goal alarm** starts tracking and sets a one-time alarm from the moment tracking starts. Review the deadline and sound, optionally add up to 45 minutes of rest and tap **Start & set alarm**. For an 8-hour goal, 10 minutes to settle and a 20-minute smart window, starting at 11:00 PM sets the alarm for 7:30 AM on an ordinary night. Movement can trigger it from 7:10 AM if the session has enough estimated sleep. Timer only skips settling and smart wake-up.
+**Sleep goal alarm** starts tracking and sets a one-time alarm from the moment tracking starts. Review the deadline and sound, optionally add up to 45 minutes of rest and tap **Start & set alarm**. For an 8-hour goal, 10 minutes to settle and a 20-minute smart window, starting at 11:00 PM sets the alarm for 7:30 AM on an ordinary night. Renewed activity can trigger it from 7:10 AM if the session has enough estimated sleep. Timer only skips settling and smart wake-up.
 
 The goal alarm keeps counting through pauses and phone clock changes. Earlier alarms stay set. Ending or discarding the session leaves the goal alarm scheduled and disables its early wake-up. To remove it, choose **Alarms → Cancel → Cancel alarm**. Only one sleep goal alarm can be pending at a time. Ending a nap cancels its nap timer.
+
+Regular alarms follow your phone’s time zone. When the clock moves back, XP-Sleep uses the first occurrence of a time that still lies ahead. If you set a new 1:30 AM alarm after the first 1:30 AM, it can ring at the second one. The preview and **Next 7 days** show the UTC offset for repeated times. A repeating alarm that already rang that day stays quiet. When the clock jumps forward, a time inside the gap moves forward by the length of the gap.
 
 - Create one-time, weekly or rotating shift alarms. **Which weeks** offers every week, alternating weeks from a date you choose, and odd or even ISO weeks. Weeks start on Monday. ISO week 53 and the following week 1 are both odd. Choose **Every other week** for uninterrupted alternation.
 - Choose XP-Sleep when another Android app asks to create or show alarms. A request can fill in the time, name and weekdays. Check the draft and tap **Save alarm**. XP-Sleep uses your own sound and dismissal settings and leaves early wake-up off unless you turn it on. A request cannot skip review.
@@ -92,13 +94,17 @@ Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet.
 
 XP-Sleep keeps partial readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. The last motion or clear echo must be less than four seconds old and the last pulse less than 15 seconds old for XP-Sleep to use that signal. Each signal qualifies separately. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 
-If more than a minute passes between tracking updates, XP-Sleep marks that interval as a gap. It starts collecting fresh readings before checking for rest or an early wake-up. Your scheduled alarm stays set.
+If more than a minute passes between tracking updates, XP-Sleep marks that interval as a gap. It starts collecting fresh readings before checking for rest or an early wake-up. Your scheduled alarm stays set. After a missing or sparse pulse interval, XP-Sleep starts a new pulse baseline even if phone motion continued.
+
+**Tracking setup → Awake detection** lets you choose how long an awake marker lasts. A new marker starts its own interval. If a delayed update combines readings from before and after the end of settling or a marker, XP-Sleep keeps the known duration and leaves the mixed readings out of the estimate.
 
 Each stretch of estimated rest starts with a quiet or very still interval. Restless movement can continue a stretch. After an awake interval, a pause, an unmeasured interval or a gap longer than five seconds, XP-Sleep waits for quiet before counting rest again. Only recorded seconds count. An awakening requires a change from rest to awake without a break in the readings. If the entire session consists of pauses, settling or gaps, the journal keeps the timeline and leaves the sleep estimate and score blank. That session adds no sleep debt.
 
 XP-Sleep checks older zero-duration sleep estimates against their saved timelines when you open the journal or restore a full backup. It keeps measured zeros. A summary from an older CSV has no timeline to check, so XP-Sleep keeps the reported value.
 
-Sonar checks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. A weak echo or a microphone interruption of at least one second restarts the check. A steady fan or someone else moving nearby can still affect the result. A missing estimate means the phone couldn’t identify a sustained pattern.
+Sonar checks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. The check restarts after settling, a weak echo, a tracking gap or a microphone interruption of at least one second. A steady fan or someone else moving nearby can still affect the result. A missing estimate means the phone couldn’t identify a sustained pattern.
+
+XP-Sleep discards unfinished clips and buffered audio when settling ends or tracking loses an interval. A microphone interruption of at least one second also clears the buffer. A new clip starts with fresh audio.
 
 **Journal → Recordings** appears when you have saved clips. Filter by wake date, sound or star, listen to one clip or a page of up to 12, and tap a label to open that sleep report. Leaving the screen or switching apps stops playback. Waveforms and peak levels come from the saved audio. A peak in dBFS measures the digital recording level; it cannot tell you the room’s loudness in decibels. Stars protect clips from automatic cleanup. Deleting a clip keeps its event label. Saving a WAV creates a separate, unencrypted copy.
 
@@ -144,7 +150,9 @@ When you replace matches, XP-Sleep leaves identical entries and recordings in pl
 
 If you edit a journal entry during review, review the import again before saving. A change to preferences affects restoring preferences, and a new snooze requires another confirmation before replacing alarms. Wait until a ringing alarm is dismissed. After restoring, reconnect accessories and reselect external audio files on the new phone. Check several reports and alarms before removing the original copy.
 
-Sleep as Android imports preserve available timestamps, comments, tags, motion, noise, events and supported vital signs. Matched stage intervals come from the source. XP-Sleep uses `Hours` for the recording duration and falls back to the time interval if needed. Sleep time stays within that interval.
+Sleep as Android imports preserve available timestamps, comments, tags, motion, noise, events and supported vital signs. XP-Sleep reads both `HR-<timestamp>-<value>` and `HR:<timestamp>:<value>` in measurement columns. The same formats work for oxygen (`SPO2`) and respiratory rate (`RR`). Text in a comment stays a comment. Matched stage intervals come from the source. At a shared timestamp, the previous stage ends before the next one starts.
+
+During a repeated clock hour, XP-Sleep uses the record ID to distinguish the two possible start times when it agrees with the recorded local time. If the ID is missing, XP-Sleep checks the end time and duration. When neither resolves the ambiguity, it uses the first occurrence. XP-Sleep uses `Hours` for the recording duration and falls back to the time interval if needed. Sleep time stays within that interval.
 
 Sleep as Android uses [LenAdjust for awake minutes](https://forum.urbandroid.org/t/is-it-possible-to-include-wake-in-the-sleep-export-zip/15679/2), including settling and pauses. XP-Sleep follows the [documented examples](https://sleepdiary.github.io/core/src/SleepAsAndroid/): `-12` deducts 12 minutes, `-1` deducts one minute and `-1.0` marks a manual record. It applies a negative whole-minute adjustment only when it fits the recording. If `Hours` and both timestamps are available, the durations must differ by less than a minute. Other values stay in the report for reference. Review the adjustment count before importing and compare a few nights with the original app. Keep the original export.
 

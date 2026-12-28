@@ -214,4 +214,108 @@ class TrackerBoundaryTest : TrackerFixture() {
             assertEquals(saved, store.session(run.id))
         }
     }
+
+    @Test fun endingSettlingClosesTheOldWindowAndCannotRewindOrRestartIt() = runBlocking {
+        val run = Running(now() - MINUTE, options.copy(delayMin = 5), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 300)
+            engine.tick(run.start + 30_000)
+            engine.endSettling(run.start + 29_999)
+            assertEquals(run.delayUntil, engine.run.delayUntil)
+            input.movement(true, 100)
+            val ended = run.start + 40_000
+            engine.endSettling(ended)
+            assertEquals(ended, requireNotNull(store.checkpoint()).run.delayUntil)
+            assertNull(input.window.signals().movement)
+            input.movement(false, 200)
+            engine.endSettling(ended + 5000)
+            assertEquals(ended, engine.run.delayUntil)
+            val saved = requireNotNull(engine.finish(false, run.start + MINUTE))
+            assertEquals(listOf(30, 10, 20), saved.samples.map { it.seconds })
+            assertEquals(listOf(Phase.PAUSED, Phase.PAUSED, Phase.QUIET), saved.samples.map { it.phase })
+            assertEquals(listOf(null, null, 0), saved.samples.map { it.movement })
+            assertEquals(20, saved.night.sleepSec)
+            assertEquals(0, saved.night.unknownSec)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun automaticSettlingStartsWithFreshMotionAndPulseEvenAtARegularTick() = runBlocking {
+        val run = Running(now() - 90_000, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 300)
+            assertNotNull(engine.tick(run.start + 30_000).signals.movement)
+            input.movement(true, 300)
+            input.window.pulse(HeartReading(100, listOf(600, 620, 600), 95))
+            val ended = engine.tick(run.delayUntil)
+            assertNull(ended.signals.movement)
+            assertNull(ended.signals.bpm)
+            assertNull(ended.signals.rmssd)
+            assertNull(ended.signals.oxygen)
+            assertTrue(input.running)
+            input.movement(false, 300)
+            val saved = requireNotNull(engine.finish(false, run.start + 90_000))
+            assertEquals(listOf(Phase.PAUSED, Phase.PAUSED, Phase.QUIET), saved.samples.map { it.phase })
+            assertEquals(0, saved.samples.last().movement)
+            assertEquals(30, saved.night.sleepSec)
+            assertNull(saved.night.avgBpm)
+            assertNull(saved.night.avgOxygen)
+            assertEquals(0, saved.night.unknownSec)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun endingSettlingAtThePreviousTickDropsThePrecedingMotionBaseline() = runBlocking {
+        val run = Running(now() - MINUTE, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 300)
+            val boundary = run.start + 30_000
+            engine.tick(boundary)
+            engine.endSettling(boundary)
+            assertEquals(boundary, engine.run.delayUntil)
+            input.movement(false, 300)
+            val entry = requireNotNull(engine.finish(false, run.start + MINUTE))
+            assertEquals(listOf(null, 0), entry.samples.map { it.movement })
+            assertEquals(30, entry.night.sleepSec)
+            assertEquals(30, entry.night.latencySec)
+            assertEquals(entry, store.session(run.id))
+        }
+    }
+
+    @Test fun endingSettlingBeforeAWholeSecondRemovesTheOldSignalWithoutRoundingUp() = runBlocking {
+        val run = Running(now() - MINUTE, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            val at = run.start + 999
+            input.movement(true, 9)
+            engine.endSettling(at)
+            assertNull(input.window.signals().movement)
+            assertEquals(at, store.checkpoint()?.run?.delayUntil)
+            input.movement(false, 300)
+            val result = requireNotNull(engine.finish(false, at + 30_000))
+            assertEquals(Sample(at, 30, Phase.QUIET, movement = 0), result.samples.single())
+            assertEquals(0, NightReview(result.samples).paused)
+            assertEquals(30, result.night.sleepSec)
+            assertEquals(0, result.night.unknownSec)
+            assertEquals(result, store.session(run.id))
+        }
+    }
+
+    @Test fun anUpdateLessThanASecondAfterSettlingStillClearsThePreviousWindow() = runBlocking {
+        val run = Running(now() - 90_000, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 300)
+            engine.tick(run.start + 30_000)
+            input.movement(true, 309)
+            val live = engine.tick(run.delayUntil + 999)
+            assertEquals(60, NightReview(live.recent).paused)
+            assertNull(live.signals.movement)
+            assertEquals(listOf(EventType.START), live.markers.map { it.type })
+            input.movement(false, 290)
+            val result = requireNotNull(engine.finish(false, run.delayUntil + 30_000))
+            assertEquals(Sample(run.delayUntil, 30, Phase.QUIET, movement = 0), result.samples.last())
+            assertEquals(30, result.night.sleepSec)
+            assertEquals(0, result.night.unknownSec)
+            assertEquals(result, store.session(run.id))
+        }
+    }
 }

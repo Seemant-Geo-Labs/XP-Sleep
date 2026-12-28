@@ -89,7 +89,7 @@ private class Trial(private val context: Context, prefs: Preferences) {
     }
 
     private suspend fun measure(p: Preferences, seconds: Int, counter: EchoCounter? = null) {
-        SensorHub(context, p, echoCounter = counter) { _, _ -> }.use { hub ->
+        SensorHub(context, p, echoCounter = counter) { _, _, _ -> }.use { hub ->
             hub.start()
             val started = SystemClock.elapsedRealtime()
             repeat(seconds * 2) { step ->

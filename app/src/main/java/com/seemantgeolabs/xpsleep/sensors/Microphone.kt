@@ -6,16 +6,15 @@ import android.content.Context
 import android.media.*
 import android.os.Build
 import android.os.Process
-import com.seemantgeolabs.xpsleep.audio.Downsample
-import com.seemantgeolabs.xpsleep.audio.SoundWindow
+import android.os.SystemClock
 import com.seemantgeolabs.xpsleep.core.*
 import java.io.Closeable
 import kotlin.concurrent.thread
 
 /** One recording stream serves both optional features. Sonar alone never starts the clip buffer. */
-class Microphone(
+internal class Microphone(
     private val context: Context, private val prefs: Preferences,
-    private val window: SensorWindow, private val time: () -> Long, private val event: (Event, ShortArray?) -> Unit,
+    private val window: SensorWindow, private val time: () -> Long, private val event: SoundDetection,
 ) : Closeable {
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var active = false
@@ -123,9 +122,10 @@ class Microphone(
         val input = openInput(permitted) ?: return
         val sonar = if (permitted && input.sampleRate == Sonar.RATE) startProbe() else null
         if (sonar == null && !prefs.noise) return
-        val sounds = if (prefs.noise) SoundWindow(context, prefs.clips, event, window::noise,
-            { window.micStatus = it }, prefs.soundDetection, time) else null
-        sounds.use { process(input, sonar, it) }
+        AcousticFrames(window, input.sampleRate, sonar).use { frames ->
+            if (prefs.noise) frames.listen(context, prefs, time, event)
+            process(input, frames)
+        }
     }
 
     private fun read(input: AudioRecord, block: ShortArray): Boolean {
@@ -143,33 +143,21 @@ class Microphone(
         return externalOutput() || (route != null && route.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     }
 
-    private fun process(input: AudioRecord, initial: Sonar?, sounds: SoundWindow?) {
-        var sonar = initial
-        val rate = input.sampleRate
-        val block = ShortArray(rate / Sonar.FPS)
-        val down = Downsample()
-        val speech = ShortArray(640)
+    private fun process(input: AudioRecord, frames: AcousticFrames) {
+        val block = ShortArray(input.sampleRate / Sonar.FPS)
         var ticks = 0
         try {
             while (read(input, block)) {
-                if (sonar != null && ++ticks % 5 == 0 && routedAway()) {
+                if (frames.probing && ++ticks % 5 == 0 && routedAway()) {
                     stopProbe()
                     window.echoStatus = "Sonar stopped · audio output changed"
-                    sonar = null
+                    frames.stopSonar()
                     if (!prefs.noise) break
                 }
-                sonar?.let {
-                    val elapsed = android.os.SystemClock.elapsedRealtime()
-                    window.echo(it.process(block, elapsed), elapsed)
-                }
-                if (sounds == null) continue
-                if (rate == Sonar.RATE) { down.apply(block, speech); sounds.feed(speech) }
-                else sounds.feed(block)
+                frames.feed(block, SystemClock.elapsedRealtime())
             }
         } finally {
             block.fill(0)
-            speech.fill(0)
-            down.reset()
         }
     }
 
