@@ -227,6 +227,7 @@ class ExportPrecisionTest {
         val suffix = listOf(StageInterval(ImportedStage.REM, rem, stop))
         assertEquals(suffix, stages(deep, open, end))
         assertEquals(suffix, stages(deep, open, "DEEP_END:${stop - 1}", end))
+        assertEquals(suffix, stages(deep, open, "DEEP_END:${stop - 1}", "DEEP_END:$stop", end))
         assertEquals(suffix, stages("LIGHT_START:$start", open, "LIGHT_END:$stop", end))
         assertEquals(suffix, stages("DEEP_START:${rem - 999}", open, "DEEP_END:$stop", end))
         assertEquals(suffix, stages(deep, "LIGHT_START:$start", open, "DEEP_END:$stop", end))
@@ -319,6 +320,20 @@ class ExportPrecisionTest {
         assertEquals(listOf(0.0, null, null, 4.5, null, null), aligned.samples.map { it.importedNoise })
         for (bad in listOf("0,NaN,2", "1,,bad", "3,Infinity", "0,HR:$at:72")) {
             assertThrows(IllegalArgumentException::class.java) { read(text + ",".repeat(15) + bad) }
+        }
+    }
+
+    @Test fun completeOneAndTwoBinNoiseRowsDoNotNeedTrailingReadings() {
+        for (count in 1..2) {
+            val times = (1..count).joinToString(",") { "5:${30 + it}" }
+            val values = (1..count).joinToString(",")
+            val csv = "$header,$times\n$at,UTC,$date,01. 11. 2026 5:${30 + count},,,$count,,10000,-1,2.0,1,0.5,0,,$values\n"
+            val expected = (1..count).map(Int::toDouble)
+            for (prefix in listOf(13, 15)) {
+                val saved = read(csv + ",".repeat(prefix) + values)
+                assertEquals(expected, saved.samples.map { it.importedNoise })
+                assertEquals(expected, saved.samples.map { it.importedMotion })
+            }
         }
     }
 }

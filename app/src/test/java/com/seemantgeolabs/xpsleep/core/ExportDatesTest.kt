@@ -83,4 +83,31 @@ class ExportDatesTest {
             assertNull(utc.scheduled(value, LAST_START))
         }
     }
+
+    @Test fun anExplicitStopOnTheMinuteOutranksLaterStageLabelsAndEarlierStops() {
+        val end = instant("2026-05-21T09:15:00Z")
+        val start = end - HOUR
+        fun events(stop: Long) = listOf(
+            Event(start, EventType.IMPORT, "LIGHT_START:$start"),
+            Event(end - 1, EventType.STOP),
+            Event(stop, EventType.STOP),
+            Event(end + 5000, EventType.IMPORT, "LIGHT_END:${end + 5000}"),
+        )
+        val wall = "21.5.2026 9:15"
+        assertEquals(end, utc.end(start, wall, 1.0, events(end)))
+        assertEquals(end + 1, utc.end(start, wall, 1.0, events(end + 1)))
+        assertEquals(end + 5000, utc.end(start, wall, 1.0, events(end + MINUTE)))
+        assertEquals(end + MINUTE - 1, utc.end(start, wall, 1.0, events(end + MINUTE - 1)))
+    }
+
+    @Test fun intervalLabelsCanReachASecondMidnightWithoutRedistributingEarlierSamples() {
+        val start = instant("2026-05-21T23:55:00Z")
+        val night = Night(start, start + 25 * HOUR + 15_000, zone = "UTC")
+        val first = listOf("23:59", "00:08", "23:54", "00:05")
+        assertEquals(listOf(240, 780, 86_340, 87_000, 90_015), ExportTimes.boundaries(night, first))
+        assertEquals(listOf(0, 240, 780, 86_340, 87_000, 90_015), ExportTimes.boundaries(night, first + "0:55"))
+        assertEquals(listOf(240, 780, 86_340, 87_000, 90_000, 90_015), ExportTimes.boundaries(night, first + "0:55:00"))
+        assertEquals(LAST_START, utc.start("$LAST_START", ""))
+        assertThrows(IllegalArgumentException::class.java) { utc.start("${LAST_START + 1}", "") }
+    }
 }
