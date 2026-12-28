@@ -61,12 +61,7 @@ class RestoreFilesTest {
     }
 
     @Test fun twoEventsAtTheSameTimeMustKeepSeparateFilesEvenWithIdenticalAudio() {
-        val both = original.copy(
-            night = night.copy(id = "two", start = 1500, end = 9500, clipCount = 2, starredCount = 2),
-            events = listOf("left", "right").map { original.events.last().copy(clip = it) },
-        )
-        batch.stage(both)
-        for (id in listOf("left", "right")) batch.stageClip(id, local("chime").readBytes())
+        val both = pair(identical = true)
         val files = RestoreFiles(batch, true, ::local)
         val one = both.copy(night = both.night.copy(clipCount = 1, starredCount = 1), events = listOf(original.events.last()))
         val restored = requireNotNull(files.prepare(both.night, one))
@@ -79,6 +74,101 @@ class RestoreFilesTest {
         assertNull(repeated.prepare(both.night, restored))
         repeated.commit()
         assertEquals(setOf(local("chime"), second), root.listFiles().orEmpty().toSet())
+    }
+
+    @Test fun aMissingClipCannotHideAnotherUnchangedRecordingAtTheSameTime() {
+        val both = pair()
+        val added = requireNotNull(RestoreFiles(batch, true, ::local).prepare(both.night, null))
+        val first = local(requireNotNull(added.events.first().clip))
+        val second = local(requireNotNull(added.events.last().clip))
+        assertTrue(second.setLastModified(1_700_000_000_000))
+        assertTrue(first.delete())
+        val files = RestoreFiles(batch, true, ::local)
+        val repaired = requireNotNull(files.prepare(both.night, added))
+        files.commit()
+        assertEquals(added.events.last(), repaired.events.last())
+        assertEquals(1_700_000_000_000, second.lastModified())
+        assertArrayEquals(batch.clip("right").readBytes(), second.readBytes())
+        assertArrayEquals(batch.clip("left").readBytes(), local(requireNotNull(repaired.events.first().clip)).readBytes())
+        assertNull(RestoreFiles(batch, true, ::local).prepare(both.night, repaired))
+    }
+
+    @Test fun reorderedClipsAreComparedByContentsAndEachExistingNameIsUsedAtMostOnce() {
+        val both = pair()
+        val added = requireNotNull(RestoreFiles(batch, true, ::local).prepare(both.night, null))
+        val before = root.listFiles().orEmpty().toSet()
+        val files = RestoreFiles(batch, true, ::local)
+        val ordered = files.prepare(both.night, added.copy(events = added.events.reversed()))
+        assertEquals(added, ordered)
+        files.commit()
+        assertEquals(before, root.listFiles().orEmpty().toSet())
+    }
+
+    @Test fun aRenamedClipCannotTakeTheExactNameOfALaterIdenticalClip() {
+        val both = pair(identical = true)
+        batch.clip("right").copyTo(local("right"))
+        val renamed = both.copy(events = listOf(both.events.first().copy(clip = "chime"), both.events.last()))
+        val files = RestoreFiles(batch, true, ::local)
+        assertEquals(renamed, files.prepare(both.night, renamed.copy(events = renamed.events.reversed())))
+        files.commit()
+        assertEquals(setOf("chime.wav", "right.wav"), root.list().orEmpty().toSet())
+    }
+
+    @Test fun swappedNamesNeverLetTheWrongAudioWinOverAContentMatch() {
+        val both = pair()
+        batch.clip("left").copyTo(local("right"))
+        batch.clip("right").copyTo(local("left"))
+        val before = root.listFiles().orEmpty().toSet()
+        val files = RestoreFiles(batch, true, ::local)
+        val corrected = both.copy(events = both.events.reversed())
+        assertEquals(corrected, files.prepare(both.night, both))
+        files.commit()
+        assertEquals(before, root.listFiles().orEmpty().toSet())
+        assertNull(RestoreFiles(batch, true, ::local).prepare(both.night, corrected))
+    }
+
+    @Test fun aFailedSecondRepairRollsBackOnlyNewAudio() {
+        val both = pair()
+        val originalFile = local("chime")
+        val before = originalFile.readBytes()
+        val previous = both.copy(events = listOf(
+            both.events.first().copy(at = 1999, clip = "chime"), both.events.last().copy(clip = "lost"),
+        ))
+        assertTrue(batch.clip("right").delete())
+        val files = RestoreFiles(batch, true, ::local)
+        assertThrows(IOException::class.java) { files.prepare(both.night, previous) }
+        assertEquals(2, root.listFiles().orEmpty().size)
+        files.rollback()
+        assertArrayEquals(arrayOf(originalFile), root.listFiles())
+        assertArrayEquals(before, originalFile.readBytes())
+    }
+
+    @Test fun renamedRecordingsBelongToTheSameEventTypeAndTime() {
+        for (moved in listOf(original.events.last().copy(at = 2001), original.events.last().copy(type = EventType.SNORE))) {
+            val old = local("renamed")
+            local("chime").copyTo(old)
+            val before = original.copy(events = listOf(moved.copy(clip = "renamed")))
+            val files = RestoreFiles(batch, true, ::local)
+            val changed = requireNotNull(files.prepare(night, before))
+            val result = local(requireNotNull(changed.events.last().clip))
+            assertNotEquals(old, result)
+            files.commit()
+            assertFalse(old.exists())
+            assertArrayEquals(batch.clip("chime").readBytes(), result.readBytes())
+        }
+    }
+
+    private fun pair(identical: Boolean = false): Session {
+        val both = original.copy(
+            night = night.copy(id = "two", start = 1500, end = 9500, clipCount = 2, starredCount = 2),
+            events = listOf("left", "right").map { original.events.last().copy(clip = it) },
+        )
+        batch.stage(both)
+        val right = storage.newFile()
+        Wav.save(right, shortArrayOf(30, if (identical) -47 else -46))
+        batch.stageClip("left", local("chime").readBytes())
+        batch.stageClip("right", right.readBytes())
+        return both
     }
 
     @Test fun aNameCollisionDoesNotOverwriteOrDeleteAnotherRecording() {

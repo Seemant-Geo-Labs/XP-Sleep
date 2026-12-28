@@ -4,8 +4,10 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -44,6 +46,8 @@ class RestoreTest {
         assertEquals(settings.copy(clips = false), microphone.copy(automation = true).restoredPreferences(settings))
         val all = microphone.copy(recordClips = true, automation = true)
         assertEquals(settings, all.restoredPreferences(settings))
+        assertTrue(all.restoredPreferences(settings).autoSound)
+        assertFalse(microphone.restoredPreferences(settings).autoSound)
         assertEquals(master.alarms, all.restoredAlarms(master.alarms))
         assertFalse(all.restoredPreferences(settings.copy(clips = false)).clips)
         assertThrows(IllegalArgumentException::class.java) { RestoreOptions().restoredAlarms(master.alarms) }
@@ -104,6 +108,49 @@ class RestoreTest {
             assertArrayEquals(clip.readBytes(), it.clip("clipB").readBytes())
         }
         assertArrayEquals(arrayOf("sample.wav"), cache.list())
+    }
+
+    @Test fun eachExportUsesAFreshSaltAndClosesItsStreamEvenOnFailure() {
+        val version = "XP-SLEEP/1\n".toByteArray()
+        fun export(): ByteArray {
+            val out = ClosingOutput()
+            ProtectedBackup.write(out, password) { Archive.write(it, master, sequenceOf(item)) { clip } }
+            assertTrue(out.closed)
+            val contents = out.toByteArray()
+            assertArrayEquals(version, contents.copyOf(version.size))
+            val input = object : ByteArrayInputStream(contents) {
+                var closed = false
+                override fun close() { closed = true; super.close() }
+            }
+            ProtectedBackup.prepare(input, cache, password).use { assertEquals(item, it.session(item.night)) }
+            assertTrue(input.closed)
+            return contents.copyOfRange(version.size, version.size + 16)
+        }
+        assertFalse(export().contentEquals(export()))
+        val out = ClosingOutput()
+        val failure = IOException("No space left")
+        assertSame(failure, assertThrows(IOException::class.java) {
+            ProtectedBackup.write(out, password) { throw failure }
+        })
+        assertTrue(out.closed)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+    }
+
+    private class ClosingOutput : ByteArrayOutputStream() {
+        var closed = false
+        override fun close() { closed = true; super.close() }
+    }
+
+    @Test fun openingAShortLegacyPassphraseChecksTheFileAndReleasesIt() {
+        val out = ByteArrayOutputStream()
+        ProtectedBackup.write(out, password) { Archive.write(it, master, sequenceOf(item)) { clip } }
+        val source = out.toByteArray().inputStream()
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            ProtectedBackup.prepare(source, cache, charArrayOf('x'))
+        }
+        assertTrue(error.cause is IOException)
+        assertEquals(0, source.available())
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
     }
 
     @Test fun passwordFailureAndTruncationDoNotReturnPartialEntries() {

@@ -20,22 +20,33 @@ internal class RestoreFiles(
         val record = when {
             night.clipCount == 0 -> incoming
             !audio -> incoming.withoutClips()
-            else -> incoming.copy(events = incoming.events.map { restore(it, unused) })
+            else -> restore(incoming, unused)
         }
         unused.mapTo(obsolete) { clip(requireNotNull(it.clip)) }
         return record.takeUnless { it == previous }
     }
 
-    /** A prior import may have renamed the clip. Only reuse files from this entry, once each. */
-    private fun restore(event: Event, unused: MutableList<Event>): Event {
-        val source = event.clip ?: return event
-        val prior = unused.find { it.clip == source } ?: unused.find { it.at == event.at && it.type == event.type }
-        return batch.recording(source) { bytes ->
-            if (prior != null && sameRecording(requireNotNull(prior.clip), bytes)) {
-                unused.remove(prior)
-                event.copy(clip = prior.clip)
-            } else event.copy(clip = save(bytes))
+    /** Reserve unchanged names before an earlier, renamed recording can claim the same file. */
+    private fun restore(incoming: Session, unused: MutableList<Event>): Session {
+        val names = incoming.events.mapNotNullTo(mutableSetOf()) { it.clip }
+        val exact = unused.mapNotNull { it.clip }.filterTo(mutableSetOf()) { id ->
+            id in names && batch.recording(id) { sameRecording(id, it) }
         }
+        unused.removeAll { it.clip in exact }
+        return incoming.copy(events = incoming.events.map { event ->
+            val id = event.clip
+            if (id == null || id in exact) event
+            else batch.recording(id) { bytes -> event.copy(clip = reuse(event, bytes, unused) ?: save(bytes)) }
+        })
+    }
+
+    /** A single timestamp can have several recordings, including ones that have since expired. */
+    private fun reuse(event: Event, bytes: ByteArray, unused: MutableList<Event>): String? {
+        val prior = unused.find {
+            it.at == event.at && it.type == event.type && sameRecording(requireNotNull(it.clip), bytes)
+        } ?: return null
+        unused.remove(prior)
+        return prior.clip
     }
 
     private fun sameRecording(id: String, bytes: ByteArray) = try {
