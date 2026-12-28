@@ -68,6 +68,15 @@ class ConfigurationTest {
         assertEquals(Alarm(id = ready.id, minute = 405, options = configured.options, challenge = Challenge.MATH), ready)
     }
 
+    @Test fun newAlarmClockTimesUseBothTheBedtimeAndTheGoalAcrossMidnight() {
+        for (bedtime in listOf(0, 1, 479, 480, 1320, 1439)) {
+            for (goal in listOf(60, 61, 420, 480, 960)) {
+                val next = prefs.copy(bedtime = bedtime, goalMin = goal).checked().newAlarm()
+                assertEquals(bedtime.clock().plusMinutes(goal.toLong()), next.minute.clock())
+            }
+        }
+    }
+
     @Test fun alarmVolumeAndTimingLimits() {
         bounds(0..1439) { alarm.copy(minute = it).checked() }
         bounds(0..127) { alarm.copy(days = it).checked() }

@@ -59,6 +59,9 @@ class TrackingRulesTest {
         for (value in listOf(0, 60, 1440)) EndRule(value).checked()
         for (value in listOf(-1, 1, 59, 1441)) invalid { Preferences(endRule = EndRule(value)).checked() }
         assertEquals(run, json.decodeFromString<Running>(json.encodeToString(run)))
+        assertFalse(run.powerNap)
+        val settling = run.copy(powerNap = true, napMin = 20, napAlarmId = "nap")
+        assertTrue(json.decodeFromString<Running>(json.encodeToString(settling)).powerNap)
     }
 
     @Test fun customBedtimesAndNapOptionsSurviveASettingsRoundTrip() {

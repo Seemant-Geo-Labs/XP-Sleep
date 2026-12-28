@@ -76,6 +76,18 @@ class MovingAverageTest {
         assertTrue(line.points.drop(7).all { it == null })
     }
 
+    @Test fun anExactWindowHasOneResultAndAOneDayShorterRangeHasNone() {
+        for (size in listOf(7, 30)) {
+            val entries = List(size) { night(it, 360 + 2 * it) }
+            val full = TrendSeries(data(entries, size), TrendMetric.SLEEP)
+            val short = TrendSeries(data(entries, size - 1), TrendMetric.SLEEP)
+            val points = MovingAverage(full, size).points
+            assertTrue(points.dropLast(1).all { it == null })
+            assertEquals(PeriodMean(size, 359.0 + size), points.last())
+            assertThrows(IllegalArgumentException::class.java) { MovingAverage(short, size) }
+        }
+    }
+
     @Test fun unrelatedShiftsHaveNoTypicalTimeAndMidnightHasNoArtificialJump() {
         val entries = listOf(0, 1, 2, 6)
         val midnight = entries.map { night(it, if (it < 2) 430 else 410) }

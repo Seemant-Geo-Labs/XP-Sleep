@@ -108,6 +108,26 @@ class RatingPatternTest {
         assertEquals(RatingIssue.TOO_FEW, all.issue)
     }
 
+    @Test fun anyWeekdayCanBeTheOnlyFreeDay() {
+        val nights = week.map { night(it) }
+        for ((index, day) in week.withIndex()) {
+            val data = Trends(nights, 480, 7, sunday, ReportOptions(freeDays = 1 shl index))
+            fun dates(group: RatingGroup) = RatingPattern(data, RatingAxis.LENGTH, group).points.map { it.date }
+            assertEquals(listOf(day), dates(RatingGroup.FREE))
+            assertEquals(week - day, dates(RatingGroup.WORK))
+            assertEquals(week, dates(RatingGroup.ALL))
+        }
+    }
+
+    @Test fun equallySpacedShiftsUseAConsistentClockEvenWhenThereIsNoTypicalTime() {
+        val times = listOf(0, 480, 960, 0, 480, 960, 0)
+        val shifts = week.mapIndexed { index, date -> night(date, 60, times[index]) }
+        val scatter = pattern(shifts, RatingAxis.WAKE)
+        assertEquals(RatingIssue.SCATTERED, scatter.issue)
+        assertEquals(times.map { it.toDouble() }, scatter.points.map { it.minutes })
+        assertNull(scatter.line)
+    }
+
     @Test fun requireAnHourOfSpreadAndAtLeastHalfAnHourWithoutTheExtremes() {
         val stars = (0..6).map { 2.0 + it / 4.0 }
         fun fit(vararg values: Int) = pattern(week(values.toList(), stars))

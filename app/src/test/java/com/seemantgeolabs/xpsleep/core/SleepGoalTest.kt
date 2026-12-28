@@ -20,7 +20,9 @@ class SleepGoalTest {
 
     @Test fun goalIsSeparateFromScheduleAndSurvivesTheBackupFormat() {
         val prefs = Preferences(goalMin = 420, bedtime = 1380, personalGoal = duration)
-        assertEquals(prefs, json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked())
+        val restored = json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked()
+        assertEquals(prefs, restored)
+        assertEquals(duration, restored.personalGoal)
         assertNull(json.decodeFromString<Preferences>("{}").personalGoal)
         assertEquals(1380, prefs.bedtime)
         assertEquals(420, prefs.goalMin)

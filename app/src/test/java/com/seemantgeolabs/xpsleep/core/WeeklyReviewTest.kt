@@ -20,6 +20,16 @@ class WeeklyReviewTest {
     private val recent = (-2..0).map { night(it) }
     private val history = older + recent
 
+    @Test fun validateReportingChoicesEvenWhenThereAreNoNightsToScore() {
+        for (free in listOf(0, 127)) {
+            assertNull(review(emptyList(), options = ReportOptions(freeDays = free)).focus)
+        }
+        for (options in listOf(ReportOptions(freeDays = -1), ReportOptions(freeDays = 128),
+            ReportOptions(-1), ReportOptions(101))) {
+            assertThrows(IllegalArgumentException::class.java) { review(emptyList(), options = options) }
+        }
+    }
+
     @Test fun separatePeriodsRespectTheExactMinimumForEachReading() {
         val all = review(history + night(1) + night(-67))
         assertEquals(day.minusDays(66), all.earlierStart)

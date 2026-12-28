@@ -43,6 +43,15 @@ class SleepWindowsTest {
         assertEquals(0, TimingComparison(spring, normal).shiftSeconds)
     }
 
+    @Test fun aCustomChartOriginWorksOnEitherSideOfTheUnixEpochInLocalTime() {
+        val interval = Night(0, 75 * MINUTE, zone = "America/Los_Angeles").checked()
+        assertEquals(listOf(ClockSpan(15 * HOUR, 16 * HOUR + 15 * MINUTE)), interval.clockSpans(60))
+        val split = listOf(ClockSpan(0, 45 * MINUTE), ClockSpan(DAY - 30 * MINUTE, DAY))
+        assertEquals(split, interval.clockSpans(990))
+        assertEquals(split, night(from = 960, to = 1035).clockSpans(990))
+        assertEquals(listOf(ClockSpan(16 * HOUR + MINUTE, 17 * HOUR + 16 * MINUTE)), interval.clockSpans(1439))
+    }
+
     @Test fun compareOnlyConsecutiveEligibleMainNightsWithinThePeriod() {
         val yesterday = night()
         val short = night(1, 0, 420)

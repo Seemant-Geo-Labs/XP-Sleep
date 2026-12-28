@@ -204,6 +204,31 @@ class InsightsTest {
         assertEquals(0, Rhythm(listOf(night(-1), night(0, length = 511, waking = 451))).consistent)
     }
 
+    @Test fun aMidnightFreeDayMidpointCanMoveBackIntoThePreviousEvening() {
+        val work = (-6..-4).map { night(it, 420, 240) }
+        val daysOff = (-1..0).map { night(it, 504, 252) }
+        val rhythm = Rhythm(work + daysOff)
+        assertEquals(0, rhythm.freeMidpoint)
+        assertEquals(30, rhythm.workMidpoint)
+        assertEquals(1410, rhythm.correctedMidpoint)
+        val threeDaysOff = Rhythm(work + daysOff, freeDays = 112)
+        assertEquals(1416, threeDaysOff.correctedMidpoint)
+        assertNull(Rhythm(work.drop(1) + daysOff).correctedMidpoint)
+        assertNull(Rhythm(work + daysOff.drop(1)).correctedMidpoint)
+    }
+
+    @Test fun durationChartLeavesAnHourAboveTheGoalUntilARecordingExceedsThatRange() {
+        fun chart(minutes: Int) = TrendSeries(Trends(listOf(night(0, minutes)), 480, 1, sunday), TrendMetric.SLEEP)
+        for (minutes in listOf(120, 480, 540)) {
+            val data = chart(minutes)
+            assertEquals(0f, data.scale(0.0), 0f)
+            assertEquals(0.5f, data.scale(270.0), 0f)
+            assertEquals(8f / 9, data.scale(480.0), 0.0001f)
+            assertEquals(1f, data.scale(540.0), 0f)
+        }
+        assertEquals(0.8f, chart(600).scale(480.0), 0.0001f)
+    }
+
     @Test fun tagComparisonsUseDistinctNightsAndRequireTwoRatingsPerGroup() {
         val read = night(-3, 480).copy(tags = listOf("Book", "book", "Tea"), rating = 4.0)
         val alsoRead = night(-2, 540).copy(tags = listOf("BOOK"), rating = 5.0)

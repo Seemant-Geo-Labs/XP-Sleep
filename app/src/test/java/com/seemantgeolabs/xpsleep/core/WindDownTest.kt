@@ -21,6 +21,9 @@ class WindDownTest {
         assertEquals(WindDown(fadeOnRest = true), first.remove("Cabin"))
         assertEquals(first, first.remove("Unused"))
         assertThrows(IllegalArgumentException::class.java) { first.save(" cabin ", mix) }
+        assertEquals(setOf("Rainy cabin", "Night beach", "Soft air", "Distant bells"), soundPresets.keys)
+        assertEquals(SoundLayer.entries.size, SOUNDS.size)
+        assertTrue(SOUNDS.values.all { it.isNotBlank() })
         for ((name, preset) in soundPresets) {
             preset.checkedMix()
             assertThrows(IllegalArgumentException::class.java) { first.save(name.uppercase(), mix) }
@@ -78,6 +81,19 @@ class WindDownTest {
             assertEquals(0.25f, fading.volume(322_500L), 0.0f)
             assertNull(fading.fade(time, end, quiet))
         }
+    }
+
+    @Test fun startingPlaybackLaterCountsTheMinimumFromWhenAudioBegan() {
+        val began = 4 * DAY + 15 * MINUTE
+        val timer = PlaybackTimer.start(began, 0, true).copy(minimumMin = 45, level = 37)
+        val earliest = began + 45 * MINUTE
+        assertNull(timer.fade(earliest - 1, end, quiet))
+        val fading = requireNotNull(timer.fade(earliest, end, quiet))
+        assertTrue(fading.fading)
+        assertEquals(37, fading.level)
+        assertEquals(0.37f, fading.volume(earliest), 0.0001f)
+        assertEquals(0.185f, fading.volume(earliest + 15_000), 0.0001f)
+        assertEquals(0f, fading.volume(earliest + 30_000), 0f)
     }
 
     @Test fun fadingOnRestNeverExtendsTheTimerOrAnExistingFade() {

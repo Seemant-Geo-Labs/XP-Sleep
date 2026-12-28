@@ -22,6 +22,8 @@ class AlarmRequestTest {
             options = WakeOptions(smartStart = true), smartMin = 60)
         val prefs = Preferences(alarmDefaults = defaults, bedtime = 1290, goalMin = 450)
         val request = AlarmRequest.from(23, 59, "  Tomorrow\n\u202eearly\u2066  ", emptyList())
+        assertEquals(1439, request.minute)
+        assertNull(AlarmRequest.from(null, null, "", emptyList()).minute)
         assertEquals(request, json.decodeFromString<AlarmRequest>(json.encodeToString(request)))
         val draft = request.draft(prefs).checked()
         assertEquals("Tomorrow early", draft.title)

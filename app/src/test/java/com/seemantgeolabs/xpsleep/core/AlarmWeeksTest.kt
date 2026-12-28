@@ -87,6 +87,20 @@ class AlarmWeeksTest {
         }
     }
 
+    @Test fun aPassedTimeAndEveryKindOfSkipCanPushTheNextAlarmToTheLastSearchDay() {
+        for ((alarm, weeks) in listOf(base to 1L, alternate to 2L)) {
+            fun monday(index: Int) = lastMonday.plusWeeks(index * weeks)
+            val changes = (3..62).associate { monday(it).toEpochDay() to null }
+            val schedule = alarm.copy(consumedDay = monday(1).toEpochDay(), skipDay = monday(2).toEpochDay(),
+                repeat = alarm.repeat.copy(exceptions = changes)).checked()
+            assertEquals(first, schedule.next(first - 1, zone))
+            val expected = monday(63).at(390, zone)
+            assertEquals(expected, schedule.next(first, zone))
+            assertEquals(expected - 65 * MINUTE, schedule.nextReminder(first, true, zone)?.at)
+            assertEquals(expected - 495 * MINUTE, schedule.nextReminder(first, false, zone)?.at)
+        }
+    }
+
     @Test fun weekAnchorsSurviveDaylightSavingAndTravel() {
         val march = LocalDate.of(2027, 3, 22)
         val rule = alternate.repeat.copy(firstWeek = march.toEpochDay())

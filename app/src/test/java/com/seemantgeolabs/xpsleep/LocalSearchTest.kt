@@ -1,6 +1,8 @@
 package com.seemantgeolabs.xpsleep
 
 import com.seemantgeolabs.xpsleep.core.*
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,6 +32,33 @@ class LocalSearchTest {
         assertTrue(search(morning.id).empty)
         assertTrue(search("snooze", listOf(requireNotNull(morning.followUp(at, true)))).alarms.isEmpty())
         assertTrue(search("Forest", listOf(requireNotNull(morning.followUp(at, true)))).alarms.isEmpty())
+    }
+
+    @Test fun aSingleMatchInAnySectionIsEnoughToShowResults() {
+        for (term in listOf("sonar", "Studio", "#Bus")) {
+            val results = search(term)
+            assertFalse(term, results.empty)
+            assertEquals(term, 1, results.settings.size + results.alarms.size + results.nights.size)
+        }
+    }
+
+    @Test fun cancellingASearchStopsItBeforeTheNextPrivateEntry() = runBlocking {
+        var read = 0
+        val search = launch {
+            val entries = object : AbstractList<Night>() {
+                override val size = 1000
+                override fun get(index: Int): Night {
+                    read++
+                    if (index == 0) cancel()
+                    return first
+                }
+            }
+            LocalSearch("Train").find(alarms, entries, at, zone)
+            fail("A cancelled search returned matches.")
+        }
+        search.join()
+        assertTrue(search.isCancelled)
+        assertEquals(1, read)
     }
 
     @Test fun rankingIncludesAliasesAndOpensTheExactSection() {
@@ -95,6 +124,12 @@ class LocalSearchTest {
         assertEquals(listOf(late), search("22:00", entries).alarms)
         assertTrue(search("00:00 am", entries).alarms.isEmpty())
         assertTrue(search("22:00 PM", entries).alarms.isEmpty())
+        val one = Alarm(minute = 60)
+        val afternoon = Alarm(minute = 780)
+        val pair = listOf(one, afternoon)
+        assertEquals(listOf(one), search("1:00am", pair).alarms)
+        assertEquals(listOf(afternoon), search("01:00 pm", pair).alarms)
+        assertTrue(search("13:00 PM", pair).alarms.isEmpty())
     }
 
     @Test fun matchesJournalFieldsAcrossWordsAndUsesEachEntriesRecordedZone() {

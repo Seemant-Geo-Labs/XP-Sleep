@@ -43,6 +43,7 @@ class JournalTagsTest {
         for (valid in listOf("a", "晚餐", "Early walk", "Coffee_3x", long)) {
             assertTrue(valid.validTagName())
             assertEquals(listOf(valid), TagChange("Old", valid).applyTo(listOf("old")))
+            assertEquals(listOf("New"), TagChange(valid, "New").applyTo(listOf(valid)))
         }
         for (bad in listOf("", " ", " walk", "walk ", "#Many", "A,B", "a\nb", "a\u0000b", long + "a", "x\uD83C")) {
             assertFalse(bad.validTagName())

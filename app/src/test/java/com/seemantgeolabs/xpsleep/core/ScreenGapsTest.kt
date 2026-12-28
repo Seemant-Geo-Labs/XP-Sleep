@@ -49,6 +49,18 @@ class ScreenGapsTest {
         assertThrows(IllegalArgumentException::class.java) { gap.copy(end = start + 2 * HOUR).fill(draft) }
     }
 
+    @Test fun screenChecksRoundUpOnlyWhenThereIsAFractionOfAMinute() {
+        val middle = start + 3 * HOUR
+        val until = start + 8 * HOUR
+        val draft = Night(start, until)
+        for ((elapsed, minutes) in listOf(0L to 0, 1L to 1, MINUTE - 1 to 1, MINUTE to 1, 5 * MINUTE to 5)) {
+            val gap = find(off(start), on(middle), off(middle + elapsed), on(until)).single()
+            assertEquals(minutes, gap.awakeMin)
+            assertEquals(480 - minutes, gap.offMin)
+            assertEquals((480 - minutes) * 60, gap.fill(draft).sleepSec)
+        }
+    }
+
     @Test fun adjacentPairsHaveLimitsAndNeverSpanARestart() {
         val mid = start + 3 * HOUR
         val until = start + 6 * HOUR
