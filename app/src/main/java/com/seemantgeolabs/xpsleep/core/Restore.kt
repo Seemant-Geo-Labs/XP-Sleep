@@ -29,13 +29,15 @@ class RestorePlan(private val existing: List<Night>, batch: ImportBatch) {
     val additions: List<Night>
     val matches: List<Night>
     val conflicts: Int
+    val localClips: Int
 
     init {
-        val ids = existing.associate { it.id to it.start }
-        val times = ids.values.toSet()
+        val ids = existing.associateBy { it.id }
+        val times = existing.mapTo(mutableSetOf()) { it.start }
         additions = batch.nights.filter { it.id !in ids && it.start !in times }
-        matches = if (batch.info == null) emptyList() else batch.nights.filter { ids[it.id] == it.start }
+        matches = if (batch.info == null) emptyList() else batch.nights.filter { ids[it.id]?.start == it.start }
         conflicts = batch.nights.size - additions.size - matches.size + batch.repeated
+        localClips = matches.sumOf { ids.getValue(it.id).clipCount }
     }
 
     fun pending(options: RestoreOptions) = if (options.replaceMatches) additions + matches else additions

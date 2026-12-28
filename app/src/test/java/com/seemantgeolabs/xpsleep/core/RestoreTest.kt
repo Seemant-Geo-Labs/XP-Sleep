@@ -55,7 +55,8 @@ class RestoreTest {
         val duplicate = Night(2000, 4000)
         val conflict = Night(3000, 5000)
         val addition = Night(4000, 6000)
-        val existing = listOf(first.copy(note = "Edited"), duplicate.copy(start = 1900), conflict.copy(id = newId()))
+        val existing = listOf(first.copy(note = "Edited", clipCount = 3), duplicate.copy(start = 1900, clipCount = 4),
+            conflict.copy(id = newId(), clipCount = 7))
         val options = RestoreOptions(replaceMatches = true)
         val batch = ImportBatch(cache)
         listOf(first, duplicate, conflict, addition, addition).forEach { batch.stage(Session(it)) }
@@ -63,10 +64,12 @@ class RestoreTest {
         assertEquals(4, csv.conflicts)
         assertEquals(listOf(addition), csv.pending(options))
         assertTrue(csv.matches.isEmpty())
+        assertEquals(0, csv.localClips)
         batch.info = master
         val zip = RestorePlan(existing, batch)
         assertEquals(3, zip.conflicts)
         assertEquals(listOf(first), zip.matches)
+        assertEquals(3, zip.localClips)
         assertEquals(listOf(addition), zip.additions)
         assertEquals(listOf(addition), zip.pending(RestoreOptions()))
         assertEquals(listOf(addition, first), zip.pending(options))

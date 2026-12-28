@@ -96,7 +96,7 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
         require(Wav.valid(bytes)) { "The backup contains an invalid recording." }
         store(clip(id), bytes)
     }
-    internal fun recording(id: String, consume: (ByteArray) -> Unit) = reviewed(clip(id), consume)
+    internal fun <T> recording(id: String, consume: (ByteArray) -> T): T = reviewed(clip(id), consume)
     internal fun clip(id: String): File {
         require(id.isId())
         return File(dir, "$id.wav")

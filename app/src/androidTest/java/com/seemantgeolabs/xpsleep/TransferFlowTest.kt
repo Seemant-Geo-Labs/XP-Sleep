@@ -83,6 +83,36 @@ class TransferFlowTest : TrackingFixture() {
         ui.onNodeWithText("Original LenAdjust value").assertDoesNotExist()
     }
 
+    @Test fun replacingFromABackupWithoutAudioWarnsAboutSavedAndStarredClips() {
+        val id = newId()
+        val entry = original.copy(night = original.night.copy(clipCount = 1, starredCount = 1),
+            events = listOf(Event(morning, EventType.NOISE, clip = id, starred = true)))
+        Wav.save(store.clip(id), shortArrayOf(30, -30))
+        store.save(entry)
+        loadExample()
+        val replace = "Replace 1 matching entry"
+        val message = "Replacing these entries will delete 1 saved audio clip. This includes starred clips."
+        ui.onNodeWithText(message).assertDoesNotExist()
+        tap(replace)
+        ui.onNodeWithText(message).assertExists()
+        tap(replace)
+        ui.onNodeWithText(message).assertDoesNotExist()
+        ui.onNodeWithText("Cancel").performClick()
+        assertEquals(entry, store.session(entry.night.id))
+        assertTrue(store.clip(id).isFile)
+        val backup = document("audio.zip")
+        perform { export(backup, csv = false, audio = true) }
+        perform { prepare(backup) }
+        val matches = previous.size + 1
+        tap("Replace $matches matching " + if (matches == 1) "entry" else "entries")
+        val retained = "Matching entries contain 1 saved audio clip. Only clips in the backup will remain. This includes starred clips."
+        ui.onNodeWithText(retained).assertExists()
+        tap("Import 1 audio clip")
+        ui.onNodeWithText(message).assertExists()
+        tap("Import 1 audio clip")
+        ui.onNodeWithText(retained).assertExists()
+    }
+
     @Test fun bulkDeletionNeedsNewConsentAfterTheJournalChangesOrTheScreenIsRecreated() {
         store.save(original)
         tap("Delete sleep history")
@@ -275,11 +305,13 @@ class TransferFlowTest : TrackingFixture() {
         val replace = "Replace $matches matching $suffix"
         ui.onNodeWithText(replace).assertIsOff()
         val saved = store.state.value.history.filter { it.id in previous }
+        val versions = saved.associate { it.id to requireNotNull(store.entry(it.id)).version }
         tap(replace)
         ui.onNodeWithText("Import").performClick()
         ui.waitUntil(10_000) { store.session(record.night.id) == record }
         assertEquals(previous + record.night.id, store.state.value.history.map { it.id }.toSet())
         assertEquals(saved, store.state.value.history.filter { it.id in previous })
+        versions.forEach { (id, version) -> assertArrayEquals(version, requireNotNull(store.entry(id)).version) }
     }
 
     @Test fun failedJournalCommitRestoresTheOriginalScheduleAndDeviceProtectedState() {

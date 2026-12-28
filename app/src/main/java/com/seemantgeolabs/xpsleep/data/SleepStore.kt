@@ -395,19 +395,18 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         val plan = RestorePlan(current.history, batch)
         val pending = plan.pending(options)
         val replaced = if (options.replaceMatches) plan.matches.map { it.id }.toSet() else emptySet()
-        val created = mutableListOf<File>()
-        val old = mutableListOf<String>()
+        val files = RestoreFiles(batch, options.audio, ::clip)
         val prefs = if (options.preferences) options.restoredPreferences(requireNotNull(batch.info).preferences).checked() else null
         val alarms = if (options.alarms) options.restoredAlarms(requireNotNull(batch.info).alarms) else null
         val db = writableDatabase
+        var changed = false
         db.beginTransaction()
         try {
             for (n in pending) {
-                val replace = n.id in replaced
-                if (replace) old += requireNotNull(session(n.id)).events.mapNotNull { it.clip }
-                val record = batch.session(n)
-                val restored = if (options.audio) copyRecordings(record, batch, created) else record.withoutClips()
-                insert(restored, replace)
+                val previous = if (n.id in replaced) requireNotNull(session(n.id)) else null
+                val restored = files.prepare(n, previous) ?: continue
+                insert(restored, previous != null)
+                changed = true
             }
             if (prefs != null) put("prefs", json.encodeToString(prefs))
             // Recheck delivery and permissions after copying. Roll back journal writes if scheduling fails.
@@ -415,26 +414,12 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         } catch (e: Throwable) {
             try {
                 if (db.inTransaction()) db.endTransaction()
-            } finally { created.forEach { it.delete() } }
+            } finally { files.rollback() }
             throw e
         }
-        old.forEach { clip(it).delete() }
-        mutable.value = current.copy(prefs = prefs ?: current.prefs, history = history(), revision = current.revision + 1)
+        files.commit()
+        val updated = current.copy(prefs = prefs ?: current.prefs)
+        mutable.value = if (changed) updated.copy(history = history(), revision = current.revision + 1) else updated
         return pending.size
-    }
-
-    private fun copyRecordings(record: Session, batch: ImportBatch, created: MutableList<File>): Session {
-        val events = record.events.map { event ->
-            val old = event.clip ?: return@map event
-            val id = newId()
-            val dest = clip(id)
-            batch.recording(old) { audio ->
-                check(dest.createNewFile()) { "Couldn’t create a new recording." }
-                created.add(dest)
-                dest.writeBytes(audio)
-            }
-            event.copy(clip = id)
-        }
-        return record.copy(events = events)
     }
 }

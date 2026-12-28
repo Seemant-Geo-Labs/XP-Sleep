@@ -93,7 +93,7 @@ object SleepCsv {
             record++
             val data = next
             next = if (rows.hasNext()) rows.next() else null
-            val noise = if (next != null && next.first().isBlank() && !isUrbandroid(next)) {
+            val noise = if (next != null && next.first().isBlank()) {
                 val third = next
                 next = if (rows.hasNext()) rows.next() else null
                 third

@@ -203,10 +203,18 @@ private fun ImportEntries(review: ImportReview) {
         Hint("Incoming entries with overlapping times: $overlaps. Review them in Journal → Overlaps. Trends skip the affected days.",
             color = palette.tertiary)
     }
-    val recordings = remember(plan, options.replaceMatches) { plan.pending(options).sumOf { it.clipCount } }
+    val pending = remember(plan, options.replaceMatches) { plan.pending(options) }
+    val recordings = remember(pending) { pending.sumOf { it.clipCount } }
     if (recordings > 0) Toggle("Import ${quantity(recordings, "audio clip")}", options.audio,
-        "Retention starts on import. Starred clips stay until you delete them.", onChange = review::audio)
-    val adjusted = remember(plan, options.replaceMatches) { plan.pending(options).count { it.importedAdjustmentApplied } }
+        "Retention starts today for new clips. Starred clips stay until you delete them.", onChange = review::audio)
+    if (options.replaceMatches && plan.localClips > 0) {
+        val count = quantity(plan.localClips, "saved audio clip")
+        val audio = options.audio && remember(plan) { plan.matches.any { it.clipCount > 0 } }
+        val warning = if (audio) "Matching entries contain $count. Only clips in the backup will remain."
+            else "Replacing these entries will delete $count."
+        Hint("$warning This includes starred clips.", color = palette.error)
+    }
+    val adjusted = remember(pending) { pending.count { it.importedAdjustmentApplied } }
     if (adjusted > 0) {
         Gap()
         Hint("Sleep time excludes settling, pauses and awake time in ${quantity(adjusted, "entry", "entries")} " +

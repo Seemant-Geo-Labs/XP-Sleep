@@ -13,6 +13,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
 
 @RunWith(AndroidJUnit4::class)
@@ -63,6 +64,41 @@ class JournalStoreTest {
     }
 
     private fun recordings() = File(root, "clips").listFiles().orEmpty().toSet()
+
+    @Test fun olderPauseOnlyRecordsLoseTheirScoreWithoutRewritingTheTimelineOrRecordings() {
+        val original = data.copy(
+            night = data.night.copy(sleepSec = 0, latencySec = null, awakeCount = 0, note = "Original", ratedZero = true),
+            samples = samples.map { it.copy(phase = Phase.PAUSED, movement = null) },
+        )
+        val expected = original.copy(night = original.night.copy(awakeCount = null))
+        val awakeAt = start - DAY
+        val awake = Analysis.finish(Running(awakeAt, Preferences()), awakeAt + MINUTE,
+            listOf(Sample(awakeAt, 60, Phase.AWAKE)), emptyList())
+        val manual = Session(Night(start - 2 * DAY, start - 2 * DAY + HOUR))
+        for (item in listOf(original, awake, manual)) store.save(item)
+        val db = store.writableDatabase
+        db.execSQL("DELETE FROM state WHERE k='restEvidence'")
+        db.execSQL("UPDATE nights SET summary=? WHERE id=?", arrayOf(json.encodeToString(original.night), run.id))
+        fun packed() = db.rawQuery("SELECT detail FROM nights WHERE id=?", arrayOf(run.id)).use {
+            assertTrue(it.moveToFirst())
+            it.getBlob(0)
+        }
+        val bytes = packed()
+        val clips = recordings().associateWith { it.readBytes() }
+        repeat(2) {
+            SleepStore(isolated).use { opened ->
+                val history = opened.open().history
+                assertEquals(listOf(expected.night, awake.night, manual.night), history)
+                assertNull(history.first().score())
+                assertEquals(0, history[1].score())
+                assertEquals(expected, opened.session(run.id))
+                assertEquals(expected, opened.entry(run.id)?.session)
+            }
+            assertArrayEquals(bytes, packed())
+            assertEquals(clips.keys, recordings())
+            for ((file, content) in clips) assertArrayEquals(content, file.readBytes())
+        }
+    }
 
     @Test fun tagEditsKeepEveryObservationAndRecordingAndOnlyModifyTheReviewedLabels() {
         val record = data.copy(night = data.night.copy(tags = listOf("walk", "Sky", "Hike"),
@@ -232,9 +268,78 @@ class JournalStoreTest {
             assertEquals(2, clips.count { it.isFile })
             store.prune(14)
             assertTrue(clips.all { it.isFile })
+            val entry = requireNotNull(store.entry(run.id))
+            val afterFirst = store.open()
+            assertEquals(before.size + 1, store.applyBatch(batch, replace))
+            assertEquals(afterFirst, store.open())
+            assertArrayEquals(entry.version, requireNotNull(store.entry(run.id)).version)
+            assertEquals(clips.toSet(), recordings())
             assertEquals(before.size + 1, store.applyBatch(batch, replace.copy(audio = false)))
             assertEquals(data.withoutClips(), store.session(run.id))
             assertTrue(clips.none { it.isFile })
+        }
+    }
+
+    @Test fun restoringAnIdenticalLegacyEntryKeepsTheOriginalPayloadAndEditVersion() {
+        val record = data.withoutClips()
+        store.save(record)
+        val field = ",\"importedAdjustmentApplied\":false"
+        val legacy = json.encodeToString(record).replace(field, "")
+        val summary = json.encodeToString(record.night).replace(field, "")
+        assertNotEquals(json.encodeToString(record), legacy)
+        val packed = ByteArrayOutputStream()
+        GZIPOutputStream(packed).use { it.write(legacy.toByteArray()) }
+        val db = store.writableDatabase
+        db.execSQL("UPDATE nights SET detail=?,summary=? WHERE id=?", arrayOf(packed.toByteArray(), summary, run.id))
+        val loaded = requireNotNull(store.entry(run.id))
+        assertEquals(record, loaded.session)
+        val backup = ByteArrayOutputStream()
+        store.backup(backup, emptyList(), audio = true)
+        Archive.prepare(backup.toByteArray().inputStream(), root).use { batch ->
+            val originalRevision = store.open().revision
+            assertEquals(1, store.applyBatch(batch, RestoreOptions(replaceMatches = true)))
+            val restored = requireNotNull(store.entry(run.id))
+            assertEquals(record, restored.session)
+            assertArrayEquals(loaded.version, restored.version)
+            assertEquals(originalRevision, store.open().revision)
+            db.rawQuery("SELECT summary,detail FROM nights WHERE id=?", arrayOf(run.id)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(summary, it.getString(0))
+                assertArrayEquals(packed.toByteArray(), it.getBlob(1))
+            }
+            val edited = record.copy(events = record.events + Event(start, EventType.NOTE, "New marker"))
+            store.save(edited, record)
+            assertEquals(1, store.applyBatch(batch, RestoreOptions(replaceMatches = true)))
+            assertEquals(record, store.session(run.id))
+            assertEquals(originalRevision + 2, store.open().revision)
+        }
+    }
+
+    @Test fun identicalAudioKeepsItsIdentityButChangedAudioWithTheSameIdIsRestored() {
+        store.save(data)
+        val backup = ByteArrayOutputStream()
+        store.backup(backup, emptyList(), audio = true)
+        val originals = recordings().associateWith { it.readBytes() }
+        val replace = RestoreOptions(replaceMatches = true)
+        Archive.prepare(backup.toByteArray().inputStream(), root).use { batch ->
+            val initial = store.open()
+            assertEquals(1, store.applyBatch(batch, replace))
+            assertEquals(initial, store.open())
+            assertEquals(data, store.session(run.id))
+            assertEquals(originals.keys, recordings())
+            Wav.save(store.clip(last), wave)
+            assertEquals(1, store.applyBatch(batch, replace))
+            val restored = requireNotNull(store.session(run.id))
+            assertEquals(data.withoutClips(), restored.withoutClips())
+            assertEquals(initial.revision + 1, store.open().revision)
+            assertEquals(first, restored.events.first().clip)
+            assertNotEquals(last, restored.events.last().clip)
+            assertTrue(store.clip(first).isFile)
+            assertFalse(store.clip(last).exists())
+            for ((old, new) in data.events.zip(restored.events)) {
+                val expected = originals.getValue(store.clip(requireNotNull(old.clip)))
+                assertArrayEquals(expected, store.clip(requireNotNull(new.clip)).readBytes())
+            }
         }
     }
 
