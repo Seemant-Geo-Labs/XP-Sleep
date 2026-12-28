@@ -26,6 +26,6 @@ internal fun ClockState.replan(
 
 /** A small automatic correction must not skip an alarm that Android is about to deliver. */
 private fun ClockState.stillDue(alarm: Alarm, at: Long, zone: ZoneId): Boolean {
-    val due = deadlines[alarm.id] ?: planned?.takeIf { it.alarm.id == alarm.id }?.at ?: return false
+    val due = deadline(alarm) ?: return false
     return due in at - DELIVERY_GRACE..at && alarm.next(due - 1, zone) == due
 }

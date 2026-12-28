@@ -16,7 +16,7 @@ fun RoutineDays(vm: SleepModel, p: Preferences) {
     val at = tick(MINUTE)
     val next = schedule.next(at, p.bedtime)
     val label = next.local().format(stamp("EEE, MMM d"))
-    val summary = "${dayLabel(schedule.days)} · Next $label at ${timeLabel(next)}"
+    val summary = "${dayLabel(schedule.days)} · Next $label at ${scheduledTime(next)}"
     Fold(Icons.Rounded.CalendarMonth, "Bedtime schedule", summary) {
         Hint("Select the days you go to bed. These days apply to reminders and automatic tracking.")
         Choices(listOf(31, 96, 127), schedule.days, ::dayLabel) { days ->

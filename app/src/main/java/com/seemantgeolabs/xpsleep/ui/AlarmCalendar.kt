@@ -22,7 +22,7 @@ private data class DateReview(val alarm: Alarm, val day: Long)
 private val reviewSaver = draftSaver<DateReview?>()
 
 @Composable
-fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long, active: Running?) {
+fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long, active: Running?, deadlines: Map<String, Long>) {
     var selected by rememberSaveable(stateSaver = reviewSaver) { mutableStateOf<DateReview?>(null) }
     selected?.let { review ->
         val alarm = review.alarm
@@ -37,7 +37,8 @@ fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long, active: Running?) {
         }
     }
     if (alarms.none { it.enabled }) return
-    val week = remember(alarms, at) { alarms.weekAhead(at) }
+    val zone = LocalZone.current
+    val week = remember(alarms, at, zone, deadlines) { alarms.weekAhead(at, zone, deadlines) }
     val count = week.values.sumOf { day -> day.count { !it.skipped } }
     val overview = if (count == 0) "No upcoming alarms in this period" else "${quantity(count, "alarm")} scheduled"
     fun open(slot: AlarmSlot, day: LocalDate) {
@@ -69,12 +70,12 @@ private fun Delivery(slot: AlarmSlot, day: LocalDate, active: Running?, action: 
     val detail = when {
         slot.skipped -> "Skipped"
         slot.changed(day) -> "Changed for this date"
-        alarm.hasSmartWindow(LocalPrefs.current, active) -> "Smart wake-up from ${timeLabel(slot.at - alarm.smartMin * MINUTE)}"
+        alarm.hasSmartWindow(LocalPrefs.current, active) -> "Smart wake-up from ${scheduledTime(slot.at - alarm.smartMin * MINUTE)}"
         else -> null
     }
     val icon = if (slot.skipped) Icons.Rounded.AlarmOff else Icons.Rounded.Alarm
     val color = if (slot.skipped) palette.onSurfaceVariant else palette.primary
-    ListRow(icon, "${timeLabel(slot.at)} · ${alarm.label}", detail, color = color,
+    ListRow(icon, "${scheduledTime(slot.at)} · ${alarm.label}", detail, color = color,
         onClick = action.takeIf { alarm.kind == AlarmKind.REGULAR })
 }
 

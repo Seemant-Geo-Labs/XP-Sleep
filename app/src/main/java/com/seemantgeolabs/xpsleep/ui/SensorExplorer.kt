@@ -135,8 +135,7 @@ private fun readingTime(n: Night, time: Long, seconds: Boolean = true): String {
     val suffix = if (seconds) ":ss" else ""
     val pattern = if (Local24.current) "HH:mm$suffix" else "h:mm$suffix a"
     val day = if (n.start.local(n.zoneId).toLocalDate() == n.date) "" else "MMM d · "
-    val repeated = n.zoneId.rules.getValidOffsets(local.toLocalDateTime()).size > 1
-    return local.format(stamp(day + pattern + if (repeated) " xxx" else ""))
+    return local.format(stamp(day + pattern + if (local.repeatedTime) " xxx" else ""))
 }
 
 @Composable

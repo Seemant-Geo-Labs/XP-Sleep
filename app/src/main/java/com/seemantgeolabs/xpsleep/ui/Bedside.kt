@@ -126,7 +126,7 @@ private fun bedsideAlarm(mode: ClockAlarm, alarm: Due?, at: Long): String? = whe
     mode == ClockAlarm.HIDDEN -> null
     alarm == null -> "No alarm"
     mode == ClockAlarm.LEFT -> alarm.countdown(at)
-    else -> "Alarm · ${alarm.at.local().format(stamp("EEE"))} ${timeLabel(alarm.at)}"
+    else -> "Alarm · ${wakeTime(alarm.at)}"
 }
 
 private fun ClockInk.color() = when (this) {

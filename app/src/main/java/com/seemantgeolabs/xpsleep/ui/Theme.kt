@@ -89,7 +89,7 @@ private val Face = Typography(
 val LocalPrefs = staticCompositionLocalOf { Preferences() }
 val Local24 = staticCompositionLocalOf { true }
 internal val LocalClockRevision = compositionLocalOf { 0 }
-private val LocalZone = compositionLocalOf { ZoneId.systemDefault() }
+internal val LocalZone = compositionLocalOf { ZoneId.systemDefault() }
 val palette @Composable get() = MaterialTheme.colorScheme
 val face @Composable get() = MaterialTheme.typography
 
@@ -163,6 +163,16 @@ fun stamp(pattern: String): DateTimeFormatter = DateTimeFormatter.ofPattern(patt
 fun clockText(minute: Int, use24: Boolean) = minute.mod(1440).clock().format(stamp(if (use24) "HH:mm" else "h:mm a"))
 @Composable fun clockLabel(minute: Int) = clockText(minute, Local24.current)
 @Composable fun timeLabel(time: Long, zone: ZoneId = LocalZone.current) = clockLabel(time.local(zone).toLocalTime().minutes())
+
+@Composable
+internal fun scheduledTime(at: Long): String {
+    val local = at.local(LocalZone.current)
+    return clockLabel(local.toLocalTime().minutes()) + local.alarmOffset()
+}
+
+@Composable
+internal fun wakeTime(at: Long) = "${at.local(LocalZone.current).format(stamp("EEE"))} ${scheduledTime(at)}"
+
 fun minutesText(min: Int): String {
     val m = abs(min)
     val s = when {

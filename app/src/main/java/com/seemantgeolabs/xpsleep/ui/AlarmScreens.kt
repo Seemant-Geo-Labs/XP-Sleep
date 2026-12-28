@@ -5,6 +5,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -13,7 +15,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,7 +53,7 @@ fun AlarmsScreen(vm: SleepModel) {
             Gap(10)
             AlarmWarning(vm, clock)
             if (library.active == null && alarms.none { it.kind == AlarmKind.GOAL }) GoalAlarmAction(vm, clock)
-            AlarmWeek(vm, alarms, now, library.active)
+            AlarmWeek(vm, alarms, now, library.active, clock.deadlines)
         }
         items(alarms, key = { it.id }) { alarm ->
             AlarmItem(vm, alarm, now, clock.deadlines[alarm.id] ?: alarm.next(now), library.active)
@@ -75,7 +79,7 @@ private fun NextAlarm(next: Due?, now: Long, exact: Boolean) {
     }
     Text(if (exact) next.countdown(now, "Next alarm") else "Alarm scheduling is off",
         style = face.titleMedium, color = if (exact) palette.primary else palette.tertiary)
-    if (exact) Hint("${next.at.local().format(stamp("EEE, MMM d"))} at ${timeLabel(next.at)} · ${next.alarm.label}")
+    if (exact) Hint("${next.at.local().format(stamp("EEE, MMM d"))} at ${scheduledTime(next.at)} · ${next.alarm.label}")
 }
 
 @Composable
@@ -93,7 +97,7 @@ private fun AlarmItem(vm: SleepModel, a: Alarm, at: Long, next: Long?, run: Runn
         }
         if (next != null && next <= current) Hint("Due now", color = palette.tertiary)
         else if (a.days != 0 && next != null) SkipAction(vm, a, at, next)
-        a.checkOpensAt?.takeIf { it > current }?.let { Hint("Confirm from ${timeLabel(it)}") }
+        a.checkOpensAt?.takeIf { it > current }?.let { Hint("Confirm from ${scheduledTime(it)}") }
     }
 }
 
@@ -104,18 +108,20 @@ private fun AlarmSummary(a: Alarm, next: Long?, run: Running?) {
     Text(time, color = if (a.enabled) palette.onSurface else palette.onSurfaceVariant, style = face.displaySmall)
     Text("${a.label} · $date", style = face.titleSmall)
     AlarmSignal(a)
-    ScheduleLabel(a.repeat, next)
+    ScheduleLabel(a, next)
     if (a.hasSmartWindow(LocalPrefs.current, run)) Hint("Smart wake-up · ${a.smartMin} min")
 }
 
 @Composable
-private fun ScheduleLabel(rule: RepeatRule, next: Long?) {
-    val resume = rule.resumeDay
+private fun ScheduleLabel(alarm: Alarm, next: Long?) {
+    val resume = alarm.repeat.resumeDay
     if (resume != null && resume > LocalDate.now().toEpochDay()) {
         Hint("Paused until ${LocalDate.ofEpochDay(resume).format(stamp("MMM d"))}", color = palette.tertiary)
     }
-    if (next != null && next.local().toLocalDate().toEpochDay() in rule.exceptions) {
-        Hint("Next · ${next.local().format(stamp("MMM d"))} at ${timeLabel(next)}", color = palette.primary)
+    val local = next?.local(LocalZone.current) ?: return
+    val shifted = alarm.fixed == null && local.toLocalTime().minutes() != alarm.minute
+    if (shifted || local.repeatedTime || local.toLocalDate().toEpochDay() in alarm.repeat.exceptions) {
+        Hint("Next · ${local.format(stamp("MMM d"))} at ${scheduledTime(next)}", color = palette.primary)
     }
 }
 
@@ -150,7 +156,7 @@ private fun AlarmSwitch(vm: SleepModel, a: Alarm, at: Long) {
 private fun SkipAction(vm: SleepModel, a: Alarm, at: Long, next: Long) {
     val skipped = a.skipDay?.let { key ->
         val day = LocalDate.ofEpochDay(key)
-        a.copy(skipDay = null).minuteOn(day)?.let { day.at(it) > at }
+        a.copy(skipDay = null).minuteOn(day)?.let { day.alarmAt(it, at) > at }
     } == true
     TextButton({
         vm.editAlarm(a.copy(skipDay = if (skipped) null else next.local().toLocalDate().toEpochDay()), a)
@@ -238,7 +244,7 @@ private fun SaveBar(vm: SleepModel, a: Alarm, expected: Alarm?, defaults: Boolea
         if (error.isNotEmpty()) { Banner(error, warn = true); Gap() }
         else if (a.enabled && !defaults) {
             val next = a.next(tick(MINUTE))
-            if (next != null) Hint("Next · ${next.local().format(stamp("EEE, MMM d"))} at ${timeLabel(next)}",
+            if (next != null) Hint("Next · ${next.local().format(stamp("EEE, MMM d"))} at ${scheduledTime(next)}",
                 Modifier.padding(bottom = 8.dp))
         }
         AlarmSave(vm, a, expected, defaults, update)
@@ -248,6 +254,7 @@ private fun SaveBar(vm: SleepModel, a: Alarm, expected: Alarm?, defaults: Boolea
 @Composable
 private fun AlarmTime(a: Alarm, change: (Alarm) -> Unit) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     val use24 = Local24.current
     Surface(onClick = {
         context.pickTime(a.minute, use24) { change(a.copy(minute = it, enabled = true, skipDay = null, consumedDay = null)) }
@@ -259,6 +266,8 @@ private fun AlarmTime(a: Alarm, change: (Alarm) -> Unit) {
     }
     Gap()
     OutlinedTextField(a.title, { change(a.copy(title = it.limitedTo(80))) }, Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
         label = { Text("Alarm name") }, singleLine = true)
     Schedule(a, change)
 }

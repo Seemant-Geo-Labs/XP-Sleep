@@ -74,7 +74,7 @@ private fun ReminderPreview(alarm: Alarm, plan: BedtimePlan) {
     val bed = plan.bedtime(wake)
     val date = stamp("EEE, MMM d")
     Gap()
-    Hint("Bedtime: ${bed.local().format(date)} at ${timeLabel(bed)}")
-    if (notice > at) Hint("Reminder: ${notice.local().format(date)} at ${timeLabel(notice)}")
+    Hint("Bedtime: ${bed.local().format(date)} at ${scheduledTime(bed)}")
+    if (notice > at) Hint("Reminder: ${notice.local().format(date)} at ${scheduledTime(notice)}")
     else Hint("The reminder time for this occurrence has passed.", color = palette.tertiary)
 }

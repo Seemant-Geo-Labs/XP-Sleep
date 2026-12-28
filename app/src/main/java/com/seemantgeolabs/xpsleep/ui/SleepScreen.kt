@@ -175,7 +175,7 @@ private fun RowScope.BedtimeItem(vm: SleepModel, p: Preferences, next: Due?, pla
         wake.alarm.options.bedtimeRule == BedtimeRule.SMART -> "Smart bedtime"
         else -> "For ${minutesText(goal)}"
     }
-    PlanItem(if (compact) null else Icons.Rounded.Bedtime, bedLabel, timeLabel(suggested ?: plannedBed),
+    PlanItem(if (compact) null else Icons.Rounded.Bedtime, bedLabel, scheduledTime(suggested ?: plannedBed),
         palette.secondary, Modifier.weight(1f)) {
         if (wake != null && plan != null) vm.go(Page.ALARM_EDIT, wake.alarm.id, "Bedtime reminder")
         else vm.go(Page.GOALS)
@@ -192,7 +192,7 @@ private fun RowScope.AlarmItem(vm: SleepModel, clock: ClockState, now: Long, com
         else -> "Next alarm"
     }
     val alarmTime = when {
-        next != null -> timeLabel(next.at)
+        next != null -> scheduledTime(next.at)
         clock.planned == null -> "Set alarm"
         else -> "Check alarm"
     }
@@ -229,7 +229,7 @@ private fun UpcomingTimes(next: Due?, p: Preferences, now: Long, plannedBed: Lon
             else -> "Tracking starts"
         }
         val charging = if (p.autoTrack && p.chargeOnly) " if charging" else ""
-        Hint("$kind ${whenNext.local().format(stamp("EEE"))} at ${timeLabel(whenNext)}$charging", Modifier.padding(bottom = 14.dp))
+        Hint("$kind ${whenNext.local().format(stamp("EEE"))} at ${scheduledTime(whenNext)}$charging", Modifier.padding(bottom = 14.dp))
     }
 }
 
@@ -431,14 +431,14 @@ private fun TrackingPlan(run: Running, clock: ClockState) {
     val alarmTime = when {
         clock.planned == null -> "None"
         next == null -> "Not scheduled"
-        next.at - tick(MINUTE) >= DAY -> "${next.at.local().format(stamp("MMM d"))} · ${timeLabel(next.at)}"
-        else -> timeLabel(next.at)
+        next.at - tick(MINUTE) >= DAY -> "${next.at.local().format(stamp("MMM d"))} · ${scheduledTime(next.at)}"
+        else -> scheduledTime(next.at)
     }
     val goal = clock.alarms.firstOrNull { it.id == run.goalAlarmId }
     val nextIsGoal = goal != null && goal == next?.alarm
     StatLine(if (nextIsGoal) "Sleep goal alarm" else "Next alarm", alarmTime, palette.tertiary)
     if (next != null) AlarmSignal(next.alarm)
-    if (goal != null && !nextIsGoal && next != null) StatLine("Sleep goal alarm", timeLabel(requireNotNull(goal.fixed)))
+    if (goal != null && !nextIsGoal && next != null) StatLine("Sleep goal alarm", scheduledTime(requireNotNull(goal.fixed)))
     if (run.clockShift != 0L) Hint("The phone clock changed. Elapsed time and your recorded timeline stay continuous.")
     run.prefs.endRule.deadline(run)?.let { StatLine("Automatic finish", timeLabel(it + run.clockShift)) }
     if (run.powerNap && run.needsSensors) PowerNapHint(run, clock)

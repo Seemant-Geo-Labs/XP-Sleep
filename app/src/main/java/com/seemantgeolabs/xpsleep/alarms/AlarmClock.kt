@@ -293,9 +293,7 @@ class AlarmClock internal constructor(
     @Synchronized fun alarmReminders() = auxiliary(ScheduleProblem.REMINDERS) {
         val at = now()
         for (action in listOf(WINDOW, ROUTINE)) {
-            val first = book.alarms.mapNotNull {
-                it.nextReminder(at, action == WINDOW, inputs = book.bedtimeInputs)
-            }.minByOrNull { it.at }
+            val first = book.nextAlarmReminder(at, action == WINDOW)
             timed(action, first?.at, first)
         }
     }
@@ -425,13 +423,12 @@ class AlarmReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra("id")
         val at = intent.getLongExtra("at", 0)
         val window = intent.action == AlarmClock.WINDOW
-        val alarm = clock.book.alarms.firstOrNull { it.id == id }
         clock.alarmReminders()
-        if (alarm == null || !context.unlocked() || TrackingService.live.value.running != null) return
-        val current = now()
-        if (!alarm.acceptsReminder(at, current, window, inputs = clock.book.bedtimeInputs) || clock.book.wakeDue(current)) return
+        if (!context.unlocked() || TrackingService.live.value.running != null) return
+        val book = clock.book
+        val alarm = book.alarmForReminder(id, at, now(), window) ?: return
         if (window && runCatching { TrackingService.start(context, auto = true, smart = true) }.isSuccess) return
-        val name = if (clock.book.privacyScreen || alarm.title.isBlank()) "Your alarm" else alarm.label
+        val name = if (book.privacyScreen || alarm.title.isBlank()) "Your alarm" else alarm.label
         val message = if (window) "Open the app to track your smart wake-up window."
         else "$name is coming up. Get ready for bed."
         bedtimeNotification(context, message)

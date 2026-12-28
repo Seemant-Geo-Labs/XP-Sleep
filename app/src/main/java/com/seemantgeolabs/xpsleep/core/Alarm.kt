@@ -188,14 +188,17 @@ data class Alarm(
         repeat.validate(days)
     }
 
-    fun next(after: Long, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    fun next(after: Long, zone: ZoneId = ZoneId.systemDefault()) = occurrence(after, zone, after)
+
+    /** A reminder's lead time may pass the first occurrence while the alarm is still in the future. */
+    private fun occurrence(after: Long, zone: ZoneId, selectedAt: Long): Long? {
         if (!enabled) return null
         if (fixed != null) return fixed.takeIf { it > after }
-        if (days == 0 && date != null) return LocalDate.ofEpochDay(date).at(minute, zone).takeIf { it > after }
+        if (days == 0 && date != null) return LocalDate.ofEpochDay(date).alarmAt(minute, selectedAt, zone).takeIf { it > after }
         val today = repeat.begin(after.local(zone).toLocalDate())
         for (offset in 0L..repeat.searchDays) {
             val day = today.plusDays(offset)
-            val candidate = day.at(minuteOn(day) ?: continue, zone)
+            val candidate = day.alarmAt(minuteOn(day) ?: continue, selectedAt, zone)
             if (candidate > after) return candidate
         }
         return null
@@ -207,7 +210,7 @@ data class Alarm(
             val today = at.local(zone).toLocalDate().toEpochDay()
             return copy(date = null, repeat = repeat.copy(exceptions = repeat.exceptions.filterKeys { it >= today }))
         }
-        return if (date == null || LocalDate.ofEpochDay(date).at(minute, zone) <= at) {
+        return if (date == null || LocalDate.ofEpochDay(date).alarmAt(minute, at, zone) <= at) {
             val day = requireNotNull(copy(enabled = true, date = null, skipDay = null, consumedDay = null).next(at, zone))
             copy(date = day.local(zone).toLocalDate().toEpochDay(), skipDay = null, consumedDay = null)
         } else this
@@ -260,19 +263,26 @@ data class Alarm(
 
     fun nextReminder(
         after: Long, startTracking: Boolean, zone: ZoneId = ZoneId.systemDefault(), inputs: BedtimeInputs = BedtimeInputs(),
+        pending: Long? = null,
     ): Due? {
         val lead = reminderLead(startTracking, inputs) ?: return null
-        return next(after + lead, zone)?.let { Due(this, it - lead) }
+        return reminderWake(after, lead, zone, pending)?.let { Due(this, it - lead) }
+    }
+
+    /** The sender and receiver must select the same occurrence, even during a delayed first ring. */
+    private fun reminderWake(after: Long, lead: Long, zone: ZoneId, pending: Long?): Long? {
+        val beforeWake = pending?.minus(1) ?: after
+        return occurrence(maxOf(after + lead, beforeWake), zone, minOf(after, beforeWake))
     }
 
     fun acceptsReminder(
         deadline: Long, at: Long, startTracking: Boolean, zone: ZoneId = ZoneId.systemDefault(),
-        inputs: BedtimeInputs = BedtimeInputs(),
+        inputs: BedtimeInputs = BedtimeInputs(), pending: Long? = null,
     ): Boolean {
         if (deadline !in at - DELIVERY_GRACE..at + 2000) return false
         val lead = reminderLead(startTracking, inputs) ?: return false
         val wake = deadline + lead
-        return wake > at && next(wake - 1, zone) == wake
+        return wake > at && reminderWake(deadline - 1, lead, zone, pending) == wake
     }
 }
 

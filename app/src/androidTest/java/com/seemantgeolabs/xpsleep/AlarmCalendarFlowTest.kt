@@ -14,15 +14,35 @@ import java.time.LocalDate
 class AlarmCalendarFlowTest : TrackingFixture() {
     private val system get() = context.getSystemService(AlarmManager::class.java)
 
+    private fun awaitSchedule(expected: Alarm, deadline: Long) {
+        // Android registers the alarm before the app publishes the committed schedule.
+        ui.waitUntil(5000) {
+            clock.book.planned?.at == deadline && system.nextAlarmClock?.triggerTime == deadline
+        }
+        val book = clock.book
+        assertEquals(expected, book.alarms.single())
+        assertEquals(Due(expected, deadline), book.planned)
+        assertEquals(mapOf(expected.id to deadline), book.deadlines)
+    }
+
+    private fun selectOddWeeks() {
+        tap("Which weeks")
+        waitFor("Odd weeks")
+        tap("Odd weeks")
+        ui.onNode(hasText("Odd weeks") and isSelectable()).assertIsSelected()
+        ui.onNode(hasText("This is ISO week", substring = true)).assertExists()
+    }
+
     @Test fun rotatingWeeksAreSavedAndSwitchingToShiftWorkClearsTheWeeklyRule() {
         val today = LocalDate.now()
         shortcut("add_alarm")
         waitFor("New alarm")
-        ui.onNodeWithText("Alarm name").performTextInput("Studio")
+        val name = ui.onNodeWithText("Alarm name")
+        name.performTextInput("Studio")
+        name.performImeAction()
+        name.assertIsNotFocused()
         tap("Weekdays")
-        tap("Which weeks")
-        tap("Odd weeks")
-        ui.onNode(hasText("This is ISO week", substring = true)).assertExists()
+        selectOddWeeks()
         tap("Even weeks")
         tap("Every other week")
         waitFor("First active week")
@@ -46,8 +66,7 @@ class AlarmCalendarFlowTest : TrackingFixture() {
         assertEquals(shift.next(now()), system.nextAlarmClock?.triggerTime)
         ui.onNodeWithText("Studio · 2 on, 2 off").performScrollTo().performClick()
         tap("Weekends")
-        tap("Which weeks")
-        tap("Odd weeks")
+        selectOddWeeks()
         tap("Once")
         ui.onNodeWithText("Which weeks").assertDoesNotExist()
         ui.onNodeWithText("Save alarm").performClick()
@@ -65,7 +84,7 @@ class AlarmCalendarFlowTest : TrackingFixture() {
         waitFor("Next 7 days")
         ui.onNodeWithText("Next 7 days").performClick()
         waitFor("No alarm")
-        assertEquals(first.at(420), system.nextAlarmClock?.triggerTime)
+        awaitSchedule(alarm, first.at(420))
         val slot = hasText(" · Early shift", substring = true) and hasClickAction()
         ui.onAllNodes(slot).onFirst().performScrollTo().performClick()
         waitFor("Skip this date")
@@ -73,15 +92,12 @@ class AlarmCalendarFlowTest : TrackingFixture() {
         waitFor("Skip this date")
         ui.onNodeWithText("Skip this date").performClick()
         waitFor("Skipped")
-        ui.waitUntil(5000) { system.nextAlarmClock?.triggerTime == second.at(420) }
-        val saved = clock.book.alarms.single()
-        assertEquals(mapOf(first.toEpochDay() to null), saved.repeat.exceptions)
-        assertEquals(second.at(420), clock.book.planned?.at)
+        val skipped = alarm.copy(repeat = alarm.repeat.copy(exceptions = mapOf(first.toEpochDay() to null)))
+        awaitSchedule(skipped, second.at(420))
         ui.onNodeWithText("Skipped").performScrollTo().performClick()
         waitFor("Use usual schedule")
         ui.onNodeWithText("Use usual schedule").performClick()
-        ui.waitUntil(5000) { system.nextAlarmClock?.triggerTime == first.at(420) }
-        assertEquals(alarm, clock.book.alarms.single())
+        awaitSchedule(alarm, first.at(420))
         ui.onNodeWithText("Skipped").assertDoesNotExist()
     }
 

@@ -90,4 +90,20 @@ class AlarmRescheduleTest {
         val new = ClockState().replan(listOf(later), at, HOUR, Replan.UPDATE, london)
         assertEquals(Due(later, at + 30_000), new.next)
     }
+
+    @Test fun aRestartCanRecoverTodaysAlarmButAClockJumpCannotCreateALateOccurrence() {
+        val yesterday = at - DAY
+        val stale = ClockState(listOf(morning), Due(morning, yesterday), deadlines = mapOf(morning.id to yesterday))
+        val current = at + MINUTE
+        val restarted = stale.replan(stale.alarms, current, 0, Replan.UPDATE, london)
+        assertEquals(Due(morning, at), restarted.next)
+        assertEquals(mapOf(morning.id to at), restarted.deadlines)
+        for (mode in listOf(Replan.UPDATE, Replan.CLOCK_CHANGE)) {
+            val changed = stale.replan(stale.alarms, current, DAY, mode, london)
+            assertEquals(Due(morning, at + DAY), changed.next)
+            assertEquals(mapOf(morning.id to at + DAY), changed.deadlines)
+        }
+        val travel = stale.replan(stale.alarms, current, 0, Replan.CLOCK_CHANGE, london)
+        assertEquals(at + DAY, travel.next?.at)
+    }
 }

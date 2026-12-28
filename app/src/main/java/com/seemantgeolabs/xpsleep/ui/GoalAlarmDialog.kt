@@ -31,14 +31,6 @@ internal fun GoalAlarmAction(vm: SleepModel, clock: ClockState, tags: List<Strin
 }
 
 @Composable
-internal fun wakeTime(at: Long): String {
-    val local = at.local()
-    val repeated = local.zone.rules.getValidOffsets(local.toLocalDateTime()).size > 1
-    val offset = if (repeated) " (UTC${local.offset.id.removeSuffix("Z")})" else ""
-    return "${local.format(stamp("EEE"))} ${timeLabel(at)}$offset"
-}
-
-@Composable
 internal fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<String>, close: () -> Unit) {
     val prefs = LocalPrefs.current
     var extra by rememberSaveable { mutableIntStateOf(0) }
@@ -59,7 +51,7 @@ internal fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<Strin
                     Toggle("Smart wake-up", smart, "Allow ${minutesText(goal.defaults.smartMin)} after your goal.") { smart = it }
                 }
                 SliderRow("Extra rest", extra, 0..45, 5, minutesText(extra), ::minutesText) { extra = it }
-                if (goal.window > 0) Hint("Once you reach your estimated sleep goal, movement can trigger the alarm from ${wakeTime(goal.earliest(start))}.")
+                if (goal.window > 0) Hint("Once you reach your estimated sleep goal, renewed activity can trigger the alarm from ${wakeTime(goal.earliest(start))}.")
                 Gap()
                 GoalWarnings(goal, prefs.endRule, start, clock, access)
             }

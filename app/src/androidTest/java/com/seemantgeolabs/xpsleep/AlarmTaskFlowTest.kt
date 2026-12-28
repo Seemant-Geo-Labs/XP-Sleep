@@ -195,6 +195,7 @@ class AlarmTaskFlowTest : TrackingFixture() {
         ring(Alarm(title = "Sensitive", tone = Tone.SILENT, challenge = Challenge.NFC, token = "fixture"))
         val notice = runBlocking { context.awaitNotice(RING_ID, clock.book.ringing.single().started) }
         assertEquals("XP-Sleep alarm", notice.extras.getString(android.app.Notification.EXTRA_TITLE))
+        assertEquals("Smart wake-up · activity detected", notice.extras.getString(android.app.Notification.EXTRA_TEXT))
         assertEquals(listOf("Snooze 5 min", "Open task"), notice.actions.map { it.title })
         ui.onNodeWithText("Dismiss alarm").assertDoesNotExist()
         tap("Emergency stop")

@@ -43,6 +43,8 @@ class BedsideTest {
         assertEquals(setOf(-18, -12, -6, 0, 6, 12, 18), offsets.map { it.second }.toSet())
         assertEquals(offsets.first(), bedsideOffset(35 * MINUTE))
         assertEquals(offsets.first(), bedsideOffset(MINUTE - 1))
+        assertEquals(offsets.last(), bedsideOffset(-MINUTE))
+        assertEquals(offsets[1], bedsideOffset(-34 * MINUTE))
     }
 
     @Test fun timeLeftRoundsUpToTheMinuteAndNeverGoesNegative() {

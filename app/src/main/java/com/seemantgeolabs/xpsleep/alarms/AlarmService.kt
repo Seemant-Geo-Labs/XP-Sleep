@@ -124,7 +124,7 @@ class AlarmService : Service() {
         val alarm = due.alarm
         fun action(name: String) = PendingIntent.getService(this, name.hashCode(), response(this, ring, name), PI_FLAGS)
         val label = when {
-            ring.smart -> "Smart wake-up · movement detected"
+            ring.smart -> "Smart wake-up · activity detected"
             alarm.challenge != Challenge.NONE -> "Tap to complete the wake-up task"
             else -> "Time to wake up"
         }

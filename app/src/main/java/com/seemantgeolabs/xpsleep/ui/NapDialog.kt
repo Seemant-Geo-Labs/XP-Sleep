@@ -34,9 +34,9 @@ fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Uni
                 NapWindow(prefs, plan, { power = it }, { smart = it })
                 Toggle("Use alarm defaults", custom, "Include your sound, snooze and dismissal task.") { custom = it }
                 val label = if (plan.waitForRest || plan.smartMin > 0) "Alarm by" else "Alarm at"
-                Text("$label ${timeLabel(latest)}", style = face.titleMedium, color = palette.primary)
+                Text("$label ${scheduledTime(latest)}", style = face.titleMedium, color = palette.primary)
                 val prior = clock.planned
-                if (prior != null && prior.at <= latest) Hint("Another alarm is set for ${timeLabel(prior.at)}.", color = palette.tertiary)
+                if (prior != null && prior.at <= latest) Hint("Another alarm is set for ${scheduledTime(prior.at)}.", color = palette.tertiary)
                 ReviewAlarmPlayback(alarm, access)
             }
         },
@@ -54,7 +54,7 @@ private fun NapWindow(prefs: Preferences, plan: NapSettings, setWait: (Boolean) 
         else -> {
             Toggle("Wait for rest", plan.waitForRest, "Allow up to 15 extra minutes to settle in.", onChange = setWait)
             Text("Power nap", style = face.titleMedium)
-            Hint("After your nap, allow extra time to wake with movement.")
+            Hint("Allow extra time after your nap for renewed activity to trigger the alarm.")
             Choices(listOf(0, 5, 10, 15, 30, 60), plan.smartMin, { if (it == 0) "Off" else "$it min" }, setWindow)
         }
     }

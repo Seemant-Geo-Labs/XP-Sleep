@@ -119,7 +119,7 @@ private fun AlarmResult(vm: SleepModel, state: ClockState, alarm: Alarm) {
         next == null -> "Off"
         state.problem == ScheduleProblem.DELIVERY -> "Check alarm scheduling"
         next <= at -> "Due now"
-        else -> "Next · ${next.local().format(stamp("MMM d"))} at ${timeLabel(next)}"
+        else -> "Next · ${next.local().format(stamp("MMM d"))} at ${scheduledTime(next)}"
     }
     ListRow(Icons.Rounded.Alarm, "${clockLabel(alarm.minute)} · ${alarm.label}", detail) {
         vm.go(Page.ALARM_EDIT, alarm.id)

@@ -29,6 +29,19 @@ data class ClockState(
     // At bedtime, the automatic start already posts a notice or explains why it was skipped.
     val bedtimePrompt get() = remindMin > 0 || remindMin == 0 && !autoTrack
 
+    internal fun deadline(alarm: Alarm) = deadlines[alarm.id] ?: planned?.takeIf { it.alarm.id == alarm.id }?.at
+
+    internal fun nextAlarmReminder(at: Long, tracking: Boolean, zone: ZoneId = ZoneId.systemDefault()) =
+        alarms.mapNotNull { it.nextReminder(at, tracking, zone, bedtimeInputs, deadline(it)) }.minByOrNull { it.at }
+
+    internal fun alarmForReminder(
+        id: String?, scheduled: Long, at: Long, tracking: Boolean, zone: ZoneId = ZoneId.systemDefault(),
+    ): Alarm? {
+        if (wakeDue(at)) return null
+        val alarm = alarms.firstOrNull { it.id == id } ?: return null
+        return alarm.takeIf { it.acceptsReminder(scheduled, at, tracking, zone, bedtimeInputs, deadline(it)) }
+    }
+
     /** An old broadcast must not start a session after the owner moved or skipped bedtime. */
     fun acceptsBedtime(deadline: Long, at: Long, automatic: Boolean, zone: ZoneId = ZoneId.systemDefault()): Boolean {
         if (wakeDue(at) || deadline !in at - DELIVERY_GRACE..at + 2000) return false
