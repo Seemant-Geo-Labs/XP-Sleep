@@ -9,7 +9,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,7 +159,7 @@ private fun SkipAction(vm: SleepModel, a: Alarm, at: Long, next: Long) {
     }
 }
 
-private val alarmSaver = Saver<Alarm, String>(save = { json.encodeToString(it) }, restore = { json.decodeFromString<Alarm>(it) })
+private val alarmSaver = draftSaver<Alarm>()
 
 private fun initialAlarm(vm: SleepModel, id: String?, prefs: Preferences): Alarm {
     if (vm.route.page == Page.ALARM_DEFAULTS) return prefs.alarmDefaults

@@ -85,6 +85,35 @@ class AlarmCalendarFlowTest : TrackingFixture() {
         ui.onNodeWithText("Skipped").assertDoesNotExist()
     }
 
+    @Test fun anOpenDateChangeCannotApplyToAReplacementWithTheSameId() {
+        val first = LocalDate.now().plusDays(1)
+        val original = Alarm(days = 127, title = "On call", repeat = RepeatRule(resumeDay = first.toEpochDay()))
+        clock.schedule(original)
+        shortcut("alarms")
+        waitFor("Next 7 days")
+        ui.onNodeWithText("Next 7 days").performClick()
+        val row = hasText(" · On call", substring = true) and hasClickAction()
+        ui.onAllNodes(row).onFirst().performScrollTo().performClick()
+        waitFor("Skip this date")
+        ui.activityRule.scenario.recreate()
+        waitFor("Skip this date")
+        val updated = original.copy(minute = 545)
+        clock.schedule(updated, original)
+        waitFor("This alarm changed. Reopen it to see the current schedule.")
+        ui.onNodeWithText("Skip this date").assertDoesNotExist()
+        ui.onNodeWithText("Change time").assertDoesNotExist()
+        ui.activityRule.scenario.recreate()
+        waitFor("This alarm changed. Reopen it to see the current schedule.")
+        ui.onNodeWithText("Close").performClick()
+        assertEquals(updated, clock.book.alarms.single())
+        assertEquals(first.at(545), system.nextAlarmClock?.triggerTime)
+        ui.onAllNodes(row).onFirst().performScrollTo().performClick()
+        waitFor("Skip this date")
+        ui.onNodeWithText("Skip this date").performClick()
+        waitFor("Skipped")
+        assertEquals(first.plusDays(1).at(545), system.nextAlarmClock?.triggerTime)
+    }
+
     @Test fun changesInTheEditorWaitForSaveAndSurviveRotation() {
         val first = LocalDate.now().plusDays(1)
         val alarm = Alarm(title = "Studio day", days = 127, repeat = RepeatRule(resumeDay = first.toEpochDay()))

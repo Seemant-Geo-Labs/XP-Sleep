@@ -8,7 +8,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -236,13 +235,13 @@ fun EntryEditor(vm: SleepModel, id: String?) {
     }
 }
 
-private val draftSaver = Saver<Night, String>(save = { json.encodeToString(it) }, restore = { json.decodeFromString<Night>(it) })
+private val nightSaver = draftSaver<Night>()
 
 @Composable
 private fun EditForm(vm: SleepModel, session: Session, existing: Boolean) {
     val original = session.night
     val library by vm.library.collectAsStateWithLifecycle()
-    var n by rememberSaveable(stateSaver = draftSaver) { mutableStateOf(original) }
+    var n by rememberSaveable(stateSaver = nightSaver) { mutableStateOf(original) }
     var awake by rememberSaveable { mutableIntStateOf(original.awakeMinutes) }
     var tags by rememberSaveable { mutableStateOf(n.tags.joinToString(", ")) }
     var error by rememberSaveable { mutableStateOf("") }

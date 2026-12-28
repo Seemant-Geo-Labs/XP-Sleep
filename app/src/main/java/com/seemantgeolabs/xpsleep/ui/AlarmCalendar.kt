@@ -13,33 +13,41 @@ import androidx.compose.ui.platform.LocalContext
 import com.seemantgeolabs.xpsleep.Page
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
+
+/** A change belongs to the alarm and local date the owner reviewed, even after rotation. */
+@Serializable
+private data class DateReview(val alarm: Alarm, val day: Long)
+private val reviewSaver = draftSaver<DateReview?>()
 
 @Composable
 fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long) {
+    var selected by rememberSaveable(stateSaver = reviewSaver) { mutableStateOf<DateReview?>(null) }
+    selected?.let { review ->
+        val alarm = review.alarm
+        val close = { selected = null }
+        if (alarm !in alarms) {
+            AlertDialog(onDismissRequest = close,
+                text = { Text("This alarm changed. Reopen it to see the current schedule.") },
+                confirmButton = { TextButton(close) { Text("Close") } })
+        } else ChangeOneDay(alarm, LocalDate.ofEpochDay(review.day), close) { updated ->
+            close()
+            if (vm.clock.exact) vm.editAlarm(updated, alarm) else vm.go(Page.HEALTH)
+        }
+    }
     if (alarms.none { it.enabled }) return
     val week = remember(alarms, at) { alarms.weekAhead(at) }
     val count = week.values.sumOf { day -> day.count { !it.skipped } }
     val overview = if (count == 0) "No upcoming alarms in this period" else "${quantity(count, "alarm")} scheduled"
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var date by rememberSaveable { mutableLongStateOf(0) }
     fun open(slot: AlarmSlot, day: LocalDate) {
         if (slot.alarm.days == 0) vm.go(Page.ALARM_EDIT, slot.alarm.id)
-        else {
-            date = day.toEpochDay()
-            selected = slot.alarm.id
-        }
+        else selected = DateReview(slot.alarm, day.toEpochDay())
     }
     Fold(Icons.Rounded.DateRange, "Next 7 days", overview) {
         Hint("Times follow your phone’s time zone. Tap a repeating alarm to change just that date.")
         for ((day, slots) in week) {
             ScheduleDay(day, slots) { open(it, day) }
-        }
-    }
-    alarms.firstOrNull { it.id == selected }?.let { alarm ->
-        ChangeOneDay(alarm, LocalDate.ofEpochDay(date), { selected = null }) { updated ->
-            selected = null
-            if (vm.clock.exact) vm.editAlarm(updated, alarm) else vm.go(Page.HEALTH)
         }
     }
 }
