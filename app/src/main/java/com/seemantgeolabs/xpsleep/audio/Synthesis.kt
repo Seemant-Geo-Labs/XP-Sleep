@@ -27,7 +27,8 @@ class Synthesis(private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF) 
     private val notes = doubleArrayOf(392.0, 493.883, 587.33, 783.99, 659.255, 493.883, 440.0, 587.33)
     private val random = Random.Default
     private val wakeHz = if (alarm?.supportsBeat == true) beat.hz else 0
-    private var gains = DoubleArray(SoundLayer.entries.size)
+    private val gains = DoubleArray(SoundLayer.entries.size)
+    private val delta = DoubleArray(gains.size)
     @Volatile private var target = DoubleArray(SoundLayer.entries.size)
     private operator fun DoubleArray.get(layer: SoundLayer) = this[layer.ordinal]
 
@@ -102,45 +103,57 @@ class Synthesis(private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF) 
 
     fun render(stereo: ShortArray) {
         require(stereo.isNotEmpty() && stereo.size % 2 == 0)
+        if (alarm != null) {
+            for (i in stereo.indices step 2) {
+                val time = frames++.toDouble() / RATE
+                alarmFrame(stereo, i, time, if (alarm == Tone.TIDE) noise() else 0.0)
+            }
+            return
+        }
         val desired = target
         val speed = 1.0 / (stereo.size / 2)
-        val delta = DoubleArray(gains.size) { (desired[it] - gains[it]) * speed }
+        for (j in gains.indices) delta[j] = (desired[j] - gains[j]) * speed
         for (i in stereo.indices step 2) {
             val time = frames++.toDouble() / RATE
-            val white = random.nextDouble() * 2 - 1
-            brown = (brown * 0.996 + 0.065 * white).coerceIn(-1.3, 1.3)
-            if (alarm != null) {
-                alarmFrame(stereo, i, time, white)
-                continue
-            }
             for (j in gains.indices) gains[j] += delta[j]
-            pink1 = 0.99886 * pink1 + white * 0.0555179
-            pink2 = 0.965 * pink2 + white * 0.153852
-            pink3 = 0.57 * pink3 + white * 0.490271
-            val pink = (pink1 + pink2 + pink3 + white * 0.55) * 0.37
-            var mix = gains[BROWN] * brown + gains[PINK] * pink + gains[WHITE] * white * 0.48
-            if (gains[RAIN] > 0) mix += gains[RAIN] * rain(time, pink, white)
-            if (gains[SURF] > 0) {
-                val tide = 0.53 + 0.3 * sine(time / 8.1) + 0.14 * sine(time / 4.07)
-                mix += gains[SURF] * (brown * 0.8 + pink * 0.47 + white * 0.06) * tide
-            }
-            if (gains[FIRE] > 0) {
-                if (random.nextInt(1500) == 0) ember = random.nextDouble() * 0.95
-                ember *= 0.986
-                mix += gains[FIRE] * (brown * 0.52 + pink * 0.17 + white * ember)
-            }
-            if (gains[FOREST] > 0) {
-                val chirp = max(0.0, sine(time * 17)) * max(0.0, sine(time / 1.37))
-                mix += gains[FOREST] * (0.28 * chirp * sine(time * 3790) + 0.20 * brown + 0.12 * pink)
-            }
-            if (gains[FAN] > 0) mix += gains[FAN] * (0.38 * brown + 0.19 * pink + 0.12 * sine(82 * time) + 0.06 * sine(164 * time))
-            if (gains[CHIMES] > 0) mix += gains[CHIMES] * bell(time, 3.7, 1.0) * 0.65
+            val mix = ambience(time, noise())
             val four = gains[BEAT4] * 0.28
             val two = gains[BEAT2] * 0.28
             stereo[i] = pcm((mix + four * sine(180 * time) + two * sine(210 * time)) * 23_000)
             stereo[i + 1] = pcm((mix + four * sine(184 * time) + two * sine(212 * time)) * 23_000)
         }
-        gains = desired.copyOf()
+        desired.copyInto(gains)
+    }
+
+    private fun noise(): Double {
+        val white = random.nextDouble() * 2 - 1
+        brown = (brown * 0.996 + 0.065 * white).coerceIn(-1.3, 1.3)
+        return white
+    }
+
+    private fun ambience(time: Double, white: Double): Double {
+        pink1 = 0.99886 * pink1 + white * 0.0555179
+        pink2 = 0.965 * pink2 + white * 0.153852
+        pink3 = 0.57 * pink3 + white * 0.490271
+        val pink = (pink1 + pink2 + pink3 + white * 0.55) * 0.37
+        var mix = gains[BROWN] * brown + gains[PINK] * pink + gains[WHITE] * white * 0.48
+        if (gains[RAIN] > 0) mix += gains[RAIN] * rain(time, pink, white)
+        if (gains[SURF] > 0) {
+            val tide = 0.53 + 0.3 * sine(time / 8.1) + 0.14 * sine(time / 4.07)
+            mix += gains[SURF] * (brown * 0.8 + pink * 0.47 + white * 0.06) * tide
+        }
+        if (gains[FIRE] > 0) {
+            if (random.nextInt(1500) == 0) ember = random.nextDouble() * 0.95
+            ember *= 0.986
+            mix += gains[FIRE] * (brown * 0.52 + pink * 0.17 + white * ember)
+        }
+        if (gains[FOREST] > 0) {
+            val chirp = max(0.0, sine(time * 17)) * max(0.0, sine(time / 1.37))
+            mix += gains[FOREST] * (0.28 * chirp * sine(time * 3790) + 0.20 * brown + 0.12 * pink)
+        }
+        if (gains[FAN] > 0) mix += gains[FAN] * (0.38 * brown + 0.19 * pink + 0.12 * sine(82 * time) + 0.06 * sine(164 * time))
+        if (gains[CHIMES] > 0) mix += gains[CHIMES] * bell(time, 3.7, 1.0) * 0.65
+        return mix
     }
 
     private fun rain(time: Double, pink: Double, white: Double): Double {
