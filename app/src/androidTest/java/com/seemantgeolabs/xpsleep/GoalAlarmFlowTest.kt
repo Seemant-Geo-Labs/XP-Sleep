@@ -133,8 +133,11 @@ class GoalAlarmFlowTest : TrackingFixture() {
         val alarm = settings.goalAlarm().toAlarm(start, settings)
         val run = Running(start, settings.forSession(false, false, false), clock = context.timebase(), goalAlarmId = alarm.id)
         store.begin(run, alarm, settings)
-        waitFor("Resume tracking")
-        tap("Resume tracking")
+        waitFor("Save at time limit")
+        ui.onNodeWithText("The timer reached its 1 h limit.", substring = true).assertExists()
+        ui.onNodeWithText("Resume tracking").assertDoesNotExist()
+        ui.onNodeWithText("Save to last checkpoint").assertDoesNotExist()
+        tap("Save at time limit")
         waitFor("Confirm sleep time")
         val saved = requireNotNull(store.session(run.id)).night
         assertEquals(start + HOUR, saved.end)

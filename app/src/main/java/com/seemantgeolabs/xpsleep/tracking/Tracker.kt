@@ -133,13 +133,15 @@ internal class Tracker(
     }
 
     private fun sound(event: Event, audio: ShortArray?) {
-        if (cursor < run.delayUntil || event.at < run.delayUntil || events.size >= MAX_EVENTS - 50) return
+        if (cursor < run.delayUntil || event.at !in run.delayUntil until run.finishLimit || events.size >= MAX_EVENTS - 50) return
+        // A clip includes audio after detection. Keep only the earlier marker if it arrived too late.
+        if (time() >= run.finishLimit) return add(event.copy(clip = null))
         val clip = audio?.takeIf { it.isNotEmpty() && clipCount < MAX_CLIPS && spaceForClip() }
         if (clip == null) add(event.copy(clip = null)) else saveClip(event, clip)
         if (event.type == EventType.SNORE) {
             val at = time()
             // A clip can finish several seconds after detection. Never play a queued cue after a stall.
-            if (at - cursor <= MINUTE && at - event.at in 0 until 15_000L) {
+            if (at < run.finishLimit && at - cursor <= MINUTE && at - event.at in 0 until 15_000L) {
                 run.snoreCue(event.at, events)?.let { cue(it, EventType.NUDGE, at) }
             }
         }
@@ -162,7 +164,9 @@ internal class Tracker(
         if (cueJob?.isActive == true || alarms.book.ringing.isNotEmpty() || events.size >= MAX_EVENTS - 1) return
         mark(type, at, "Requested ${settings.mode.label.lowercase()} · ${settings.pulses}×")
         cueJob = scope.launch {
-            if (!playCue(context, settings)) error = "Cue unavailable. Check media volume and vibration."
+            if (time() < run.finishLimit && !playCue(context, settings)) {
+                error = "Cue unavailable. Check media volume and vibration."
+            }
         }
     }
 
@@ -181,7 +185,7 @@ internal class Tracker(
     }
 
     fun mark(type: EventType, at: Long = time(), note: String = "", wake: WakeMark? = null) {
-        if (at < run.start || events.size >= MAX_EVENTS) return
+        if (at !in run.start..run.finishLimit || events.size >= MAX_EVENTS) return
         if (wake != null && events.any { it.type == type && it.wake?.occurrence == wake.occurrence }) return
         if (type == EventType.UNLOCK) {
             if (!run.prefs.detectUnlock || run.paused) return
@@ -251,29 +255,32 @@ internal class Tracker(
         cursor = at
     }
 
-    private fun flush(at: Long, force: Boolean = false) {
-        if (force) for (interval in run.pendingPause(at, samples, events)) {
+    private fun flush(observedAt: Long, force: Boolean = false) {
+        // A delayed tick still ends the journal on time. The sensor buffer covers the full delay.
+        val at = minOf(observedAt, run.finishLimit)
+        val closing = force || at == run.finishLimit
+        if (closing) for (interval in run.pendingPause(at, samples, events)) {
             store.append(run, interval)
             samples += interval
         }
         if (!run.needsSensors || at <= cursor) return
-        if (at - cursor > MINUTE) return gap(at, cursor)
+        if (observedAt - cursor > MINUTE) return gap(at, cursor)
         val boundary = if (cursor < run.delayUntil) run.delayUntil else markers.endAt(cursor)
         if (boundary != null && boundary <= at) {
-            if (!finishBoundary(at, boundary)) return
+            if (!finishBoundary(at, boundary, observedAt)) return
         } else {
             val seconds = ((at - cursor) / 1000).toInt()
-            if (seconds < 1 || (!force && seconds < 30)) return
-            save(seconds)
+            if (seconds < 1 || (!closing && seconds < 30)) return
+            save(seconds, mixed = observedAt - at >= 1000)
             cursor += seconds * 1000
         }
-        if (!force) smartActions(at)
+        if (!closing) smartActions(at)
     }
 
     /** Return true only if the readings ended with the marker or settling period. */
-    private fun finishBoundary(at: Long, boundary: Long): Boolean {
+    private fun finishBoundary(at: Long, boundary: Long, observedAt: Long): Boolean {
         val seconds = ((boundary - cursor) / 1000).toInt()
-        if (seconds == 0 || at - boundary >= 1000) {
+        if (seconds == 0 || observedAt - boundary >= 1000) {
             // We know the marker or settling time. Readings from either side cannot be separated.
             if (seconds > 0) save(seconds, mixed = true)
             gap(at, boundary)
@@ -316,11 +323,9 @@ internal class Tracker(
     }
 
     fun shouldFinish(at: Long): Boolean {
-        val rule = run.prefs.endRule
-        if (at - run.start !in 0 until MAX_NIGHT || samples.size >= MAX_SAMPLES - 1) return true
-        if (rule.expires(run, at)) return true
+        if (!run.canResume(at) || samples.size >= MAX_SAMPLES - 1) return true
         if (alarms.book.ringing.isNotEmpty() || alarms.book.alarms.any { it.kind == AlarmKind.SNOOZE }) return false
-        return rule.awake(run, at, samples, lastUnlock)
+        return run.prefs.endRule.awake(run, at, samples, lastUnlock)
     }
 
     fun tick(at: Long): Live {
@@ -334,8 +339,8 @@ internal class Tracker(
         val at = run.stopAt(requested, cursor)
         if (!discard) {
             if (at == requested) checkClock(at)
-            if (samples.size < MAX_SAMPLES) flush(at, force = true)
-            add(Event(at, EventType.STOP, battery = battery))
+            if (samples.size < MAX_SAMPLES) flush(maxOf(at, requested), force = true)
+            run.closingEvents(at, events, battery).forEach(::add)
         }
         disconnect()
         val session = if (discard) null else Analysis.finish(run, at, samples, events)

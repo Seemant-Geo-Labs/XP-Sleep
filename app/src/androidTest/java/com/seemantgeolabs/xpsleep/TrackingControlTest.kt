@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.data.Recovery
 import com.seemantgeolabs.xpsleep.platform.TRACK_ID
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
 import kotlinx.coroutines.Dispatchers
@@ -146,8 +147,8 @@ class TrackingControlTest : TrackingFixture() {
         waitFor("Save to journal")
         ui.onNodeWithText("Discard session?").assertDoesNotExist()
         val model = ui.runOnIdle { ViewModelProvider(ui.activity)[SleepModel::class.java] }
-        for (discard in listOf(true, false)) {
-            ui.runOnIdle { model.recover(first, discard) }
+        for (choice in Recovery.entries) {
+            ui.runOnIdle { model.recover(first, choice) }
             ui.waitUntil(5000) { model.operation == null }
             assertEquals(second, store.checkpoint()?.run)
         }

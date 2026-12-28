@@ -81,7 +81,9 @@ class GoalAlarmTest {
         val later = Running(start + HOUR, prefs.copy(goalMin = 60))
         assertFalse(later.canEvaluate(goal))
         assertTrue(later.canEvaluate(Alarm()))
-        assertTrue(later.canEvaluate(NapSettings().toAlarm(start, prefs)))
+        val fixedNap = NapSettings().toAlarm(start, prefs)
+        assertFalse(later.canEvaluate(fixedNap))
+        assertTrue(later.copy(napMin = 20, napAlarmId = fixedNap.id).canEvaluate(fixedNap))
         assertEquals(original, json.decodeFromString<Running>(json.encodeToString(original)))
     }
 
@@ -97,6 +99,20 @@ class GoalAlarmTest {
         assertEquals(60, plan.deadline(fall).local(zone).toLocalTime().minutes())
         assertEquals(fall + 90 * MINUTE, alarm.next(fall, zone))
         assertEquals(fall + 90 * MINUTE, alarm.next(fall, ZoneId.of("Asia/Kolkata")))
+    }
+
+    @Test fun anEarlyNapAlarmUsesOnlyActivityFromItsOwnSession() {
+        val alarm = NapSettings(5, smartMin = 10).toAlarm(start, prefs)
+        val nap = Running(start, prefs, napMin = 5, napAlarmId = alarm.id)
+        val next = Running(start + 3 * MINUTE, prefs)
+        assertTrue(nap.canEvaluate(alarm))
+        assertTrue(nap.canEvaluate(alarm.shiftTimer(HOUR)))
+        assertFalse(next.canEvaluate(alarm))
+        assertFalse(nap.canEvaluate(alarm.copy(id = newId())))
+        assertFalse(nap.canEvaluate(alarm.copy(kind = AlarmKind.GOAL)))
+        for (kind in listOf(AlarmKind.TEST, AlarmKind.SNOOZE, AlarmKind.CHECK, AlarmKind.BACKUP)) {
+            assertFalse(nap.canEvaluate(alarm.copy(kind = kind)))
+        }
     }
 
     @Test fun repeatRequestsAndChangedSettingsCannotReplaceAReviewedCountdown() {

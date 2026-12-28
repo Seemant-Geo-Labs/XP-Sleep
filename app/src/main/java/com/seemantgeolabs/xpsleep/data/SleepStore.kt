@@ -6,11 +6,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDoneException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.core.database.sqlite.transaction
 import com.seemantgeolabs.xpsleep.XpSleep
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.platform.timebase
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -369,6 +371,16 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
             }
         }
         return Checkpoint(run, samples, events)
+    }
+
+    @Synchronized internal fun recover(expected: Running, choice: Recovery): Session? {
+        val saved = checkpoint()
+        require(saved != null && saved.run == expected) { "The session changed. Check the current session and try again." }
+        val elapsed = SystemClock.elapsedRealtime()
+        val at = context.timebase().resume(expected.clock, elapsed, saved.lastTime).at(elapsed)
+        val result = saved.recover(at, choice)
+        end(expected.id, result)
+        return result
     }
 
     @Synchronized fun end(id: String, result: Session?) {

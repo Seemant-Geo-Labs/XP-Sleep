@@ -39,6 +39,8 @@ Losing a signal later leaves the scheduled deadline in place. Muting media or co
 
 Use **Pause** until you’re ready to resume, or **Pause for** to take a 5, 10, 15, 30 or 60 minute break. Turn on **Tracking setup → Flip to pause** with phone motion to take a five-minute break by turning the phone over and leaving it flat. A ringing or snoozed alarm takes priority over the gesture. Pausing releases the tracking wake lock and leaves alarms set. Battery saver can delay automatic resume. A delay beyond the requested break leaves a gap in the readings.
 
+If a timed pause reaches the automatic finish time, the countdown shows when the session will finish. Tap **Resume** to track again before then. Otherwise XP-Sleep saves the session at the limit and leaves the sensors off. Wake-up alarms stay set.
+
 For a shortcut, open **Settings → Home and mornings → Add Quick Settings tile** on Android 13 or later. You can also edit Quick Settings and drag in **XP-Sleep**, or add the home screen widget. Tap **Start sleep tracking** or **Start sleep timer** to open the app and start. During a session, the shortcut opens the controls. After an interruption it opens recovery. A locked phone or **Hide screen contents** requires you to review the session in the app.
 
 Under **Home and mornings → Home screen widgets**, choose **Alarms and tracking** for the next alarm and a tracking button. **Bedtime and timers** shows your next scheduled bedtime. Tap the date to change the schedule, or review a **Goal alarm** or **Nap timer** before starting. If your launcher doesn’t offer to add a widget, touch and hold the home screen and choose **Widgets → XP-Sleep**. **Hide screen contents** conceals times and session status on both widgets.
@@ -90,6 +92,8 @@ Regular alarms follow your phone’s time zone. When the clock moves back, XP-Sl
 
 **Journal** lists entries by their actual wake date. Open a report to inspect the timeline, interruptions, sensor coverage, alarm responses and notes. You can correct estimates, split or merge compatible recordings, exclude an entry from trends and review overlaps. A gap means XP-Sleep lacks a reading. If a session is interrupted, open **Sleep** to review the saved checkpoint.
 
+If tracking stopped and the automatic finish time has passed, **Save at time limit** keeps the full interval. Missing readings stay blank. **Save to last checkpoint**, when available, ends the entry at the last saved reading, marker or scheduled pause end. Neither option restarts the sensors.
+
 Use **Journal → Manage tags** to rename or remove a tag, or enter the name of another tag to merge them. Review the entry count before confirming. The change applies to favorites and the whole journal, including naps and entries left out of Trends. Notes, dream text and automatic tagging rules stay unchanged. In Journal, search for `#walk` to find tags alone or `walk` to include notes and dreams.
 
 Select a tag and tap **Set tag counts** to record quantities before, during or after sleep. For example, `#caffeine_3x` can mean three cups. A plain `#caffeine` counts as one, `#caffeine_0x` records none and a missing tag leaves the quantity unanswered. Use the same unit each time. **Trends → Tags and sleep → Tag counts** compares averages for counts with at least two main nights each. It skips nights with conflicting counts. The ordinary tag filter, comparisons and bulk edits still use the exact label, including the suffix.
@@ -103,6 +107,8 @@ Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet.
 XP-Sleep keeps partial readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. The last motion or clear echo must be less than four seconds old and the last pulse less than 15 seconds old for XP-Sleep to use that signal. Each signal qualifies separately. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 
 If more than a minute passes between tracking updates, XP-Sleep marks that interval as a gap. It starts collecting fresh readings before checking for rest or an early wake-up. Your scheduled alarm stays set. After a missing or sparse pulse interval, XP-Sleep starts a new pulse baseline even if phone motion continued.
+
+If Android delays the final update by a second or more, XP-Sleep discards readings that mix activity before and after the time limit. The report keeps earlier markers. A sound detected before the limit can appear without a recording if its clip finished too late.
 
 **Tracking setup → Awake detection** lets you choose how long an awake marker lasts. A new marker starts its own interval. If a delayed update combines readings from before and after the end of settling or a marker, XP-Sleep keeps the known duration and leaves the mixed readings out of the estimate.
 

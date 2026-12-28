@@ -21,6 +21,7 @@ import com.seemantgeolabs.xpsleep.*
 import com.seemantgeolabs.xpsleep.alarms.ClockState
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.data.Library
+import com.seemantgeolabs.xpsleep.data.Recovery
 import com.seemantgeolabs.xpsleep.platform.read
 import com.seemantgeolabs.xpsleep.platform.timebase
 import com.seemantgeolabs.xpsleep.tracking.Live
@@ -38,7 +39,7 @@ fun SleepScreen(vm: SleepModel, data: Library, live: Live) {
         Hint("Starting sleep tracking…")
     }
     else if (running != null) key(running.id) { Tracking(vm, live, running.forDisplay(), clock) }
-    else if (data.active != null) key(data.active.id) { Recover(vm, data.active, clock) }
+    else if (data.active != null) key(data.active.id) { Recover(vm, data, clock) }
     else key("ready") {
         var tags by rememberSaveable { mutableStateOf(listOf<String>()) }
         AdaptiveBody(overview = {
@@ -90,7 +91,7 @@ fun sensorSummary(p: Preferences): String {
 @Composable
 private fun TimeScene(run: Running? = null) {
     val wall = tick(if (run == null) MINUTE else 1000)
-    val at = run?.clock?.read() ?: (wall - (run?.clockShift ?: 0L))
+    val at = run?.let { minOf(it.clock?.read() ?: (wall - it.clockShift), it.finishLimit) } ?: wall
     val progress = run?.let {
         val target = it.napMin.takeIf { minutes -> minutes > 0 } ?: it.prefs.goalMin
         ((at - it.start) / (target * MINUTE).toFloat()).coerceIn(0f, 1f)
@@ -139,6 +140,8 @@ private fun WallClock(local: java.time.ZonedDateTime, large: Boolean, narrow: Bo
 @Composable
 private fun sceneCaption(run: Running?, at: Long) = when {
     run == null -> at.local().format(stamp("EEEE, MMM d"))
+    at >= run.finishLimit -> "Time limit reached"
+    run.finishesDuringPause -> "Finishes in ${elapsed(run.finishLimit - at)}"
     run.resumeDue(at) -> "Timed pause ended"
     run.resumeAt != null -> "Resumes in ${elapsed(run.resumeAt - at)}"
     run.paused -> "Tracking paused"
@@ -284,44 +287,23 @@ private fun PreviousSleep(vm: SleepModel, n: Night?) {
 }
 
 @Composable
-private fun Recover(vm: SleepModel, run: Running, clock: ClockState) {
-    var confirm by rememberSaveable { mutableStateOf(false) }
+private fun Recover(vm: SleepModel, data: Library, clock: ClockState) {
+    val run = requireNotNull(data.active)
+    val version = remember(run) { data.startVersion().toList() }
+    var confirm by rememberReview(version)
     val boot = remember(run) { vm.context.timebase().boot }
-    val current = run.clock?.takeIf { it.boot == boot && boot >= 0 }
+    val current = run.clock.onBoot(boot)
     val reminder = alarmReminder(run, clock)
     Body {
-        val wall = tick(if (run.resumeAt == null) MINUTE else 1000)
+        val wall = tick()
         val sessionTime = current?.read() ?: wall
         TimeScene(run.copy(clock = current, clockShift = wall - sessionTime))
-        Section("Session in progress")
-        RecoveryHints(run, sessionTime, reminder)
-        Gap()
-        val resumable = sessionTime - run.start in 0 until MAX_NIGHT
-        if (resumable) Primary("Resume tracking", Icons.Rounded.PlayArrow) { vm.requestStart(resume = run) }
-        else Hint("This session is outside the 48-hour tracking window. You can still save it.")
-        Gap()
-        Secondary("Save to journal", Icons.Rounded.Save, Modifier.fillMaxWidth()) { vm.recover(run, false) }
+        RecoveryActions(vm, run, sessionTime, reminder)
         TextButton({ confirm = true }) { Text("Discard session", color = palette.error) }
     }
     if (confirm) Confirm("Discard session?", "Delete this session and its recordings?$reminder", "Discard", { confirm = false }, true) {
         confirm = false
-        vm.recover(run, true)
-    }
-}
-
-@Composable
-private fun RecoveryHints(run: Running, sessionTime: Long, reminder: String) {
-    Hint(when {
-        run.prefs.timerOnly -> "Resume the timer or save elapsed time up to now. You can confirm sleep time in your report."
-        run.resumeAt != null -> "Save the last readings and the time already spent on this break. Any later markers stay in the journal."
-        else -> "If tracking was interrupted, resume it or save the readings up to the last checkpoint."
-    })
-    if (run.resumeAt != null) Hint(if (run.resumeDue(sessionTime)) "The timed pause has ended."
-        else "Resuming this session keeps the rest of your timed pause.")
-    if (reminder.isNotBlank()) {
-        Gap()
-        Hint(if (run.napAlarmId != null) "Saving or discarding this session cancels the nap alarm."
-            else reminder.trim(), color = palette.tertiary)
+        vm.recover(run, Recovery.DISCARD)
     }
 }
 
@@ -346,7 +328,8 @@ private fun Tracking(vm: SleepModel, live: Live, run: Running, clock: ClockState
             TextButton({ send(TrackingService.AWAKE); vm.show("Awake marker saved") }) { Text("I’m awake") }
             TextButton({ action = SessionAction.MARK }) { Text("Add marker") }
         }
-        if (run.resumeAt != null) Hint("Tap Resume to end the pause early. Android may delay automatic resume in battery saver.")
+        if (run.finishesDuringPause) Hint("Tap Resume to track again before the session ends.")
+        else if (run.resumeAt != null) Hint("Tap Resume to end the pause early. Android may delay automatic resume in battery saver.")
         ListRow(Icons.Rounded.Sell, "Session tags", run.tags.joinToString(", ").ifEmpty { "Add tags for tonight" }) { action = SessionAction.TAG }
         if (live.error != null) Banner(live.error, warn = true)
         LivePanel(run, live)

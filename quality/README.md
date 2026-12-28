@@ -52,6 +52,8 @@ To check what happens when two commands arrive together, run `--classes BlockedA
 
 Run `--classes QueuedTrackingTest,BedtimeFlowTest,GoalAlarmFlowTest --quiet-audio` to check automatic starts. The tests hold a request while the owner edits a wake-up alarm, changes tracking mode or skips bedtime. They check the saved journal and pending alarm, then try a full minute with the screen off. Keep the emulator plugged in and let the tests turn its screen off and on.
 
+For launcher integration, use an unlocked Android 16 emulator with the stock launcher. Open **Settings → Home and mornings**, add the Quick Settings tile and pin both widgets. Run `--classes LauncherHostTest --coverage --supplement launcher`. The tests cancel new pin requests, check the tile label in timer and privacy modes and open Sleep from the tile. Remove the tile and widgets afterward. The ordinary run skips the interactions that need a pinned widget or an installed tile.
+
 ## Check the installable preview
 
 ```sh

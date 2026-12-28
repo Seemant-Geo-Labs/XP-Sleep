@@ -38,7 +38,7 @@ data class CueSettings(
     }
 }
 
-private fun Running.canCue(at: Long) = needsSensors && at >= delayUntil
+private fun Running.canCue(at: Long) = needsSensors && at in delayUntil until finishLimit
 
 /** Count only new detections in the last 90 seconds, after the latest break. */
 fun Running.snoreCue(at: Long, events: List<Event>): Cue? {

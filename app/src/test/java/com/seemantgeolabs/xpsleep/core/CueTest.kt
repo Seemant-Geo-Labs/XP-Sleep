@@ -12,6 +12,16 @@ class CueTest {
     private val quiet = (4 downTo 1).map { Sample(time - it * 30_000L, 30, Phase.STILL) }
     private val detections = listOf(Event(time - 90_000, EventType.SNORE), Event(time, EventType.SNORE))
 
+    @Test fun cuesStopAtTheFinishLimitEvenIfTheLastUpdateArrivesLate() {
+        val limited = run.copy(prefs = prefs.copy(endRule = EndRule(180)))
+        assertEquals(settings.dream, run.copy(delayUntil = quiet.first().at).dreamCue(time, quiet, emptyList()))
+        assertNull(limited.dreamCue(time, quiet, emptyList()))
+        assertNull(limited.snoreCue(time, detections))
+        assertNull(limited.snoreCue(time + 1, detections))
+        assertEquals(settings.snore, limited.snoreCue(time - 1, detections.map { it.copy(at = it.at - 1) }))
+        assertEquals(settings.snore, limited.copy(napMin = 30).snoreCue(time, detections))
+    }
+
     @Test fun cuesNeedAnActiveSensorSessionAndSeparateApprovalOnRestore() {
         for (stopped in listOf(run.copy(paused = true), run.copy(savingPower = true),
             run.copy(delayUntil = time + 1), run.copy(prefs = prefs.copy(timerOnly = true)))) {

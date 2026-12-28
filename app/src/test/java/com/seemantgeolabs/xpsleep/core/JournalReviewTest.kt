@@ -111,4 +111,21 @@ class JournalReviewTest {
             assertEquals(2, conflict.overlappingCount(true))
         }
     }
+
+    @Test fun replacingALongSummaryCanResolveAnOverlapWithANewNap() {
+        val original = entry(0, 140)
+        val shorter = original.copy(end = at + 100 * MINUTE, sleepSec = 6000)
+        val nap = entry(100, 120).copy(nap = true)
+        ImportBatch(Files.createTempDirectory("xp-shorter").toFile()).use { batch ->
+            batch.info = BackupInfo(records = 2, preferences = Preferences(), alarms = emptyList(), audio = false)
+            batch.stage(Session(shorter))
+            batch.stage(Session(nap))
+            val plan = RestorePlan(listOf(original), batch)
+            assertEquals(listOf(shorter), plan.matches)
+            assertEquals(listOf(nap), plan.additions)
+            assertEquals(1, plan.overlappingCount(false))
+            assertEquals(0, plan.overlappingCount(true))
+            assertEquals(1, plan.overlappingCount(false))
+        }
+    }
 }

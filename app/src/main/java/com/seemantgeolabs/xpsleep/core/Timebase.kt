@@ -17,10 +17,12 @@ data class Timebase(val boot: Int, val origin: Long) {
     }
 
     fun resume(previous: Timebase?, elapsed: Long, lastReading: Long): Timebase {
-        val base = if (boot >= 0 && previous?.boot == boot) previous else this
+        val base = previous.onBoot(boot) ?: this
         return if (base.at(elapsed) >= lastReading) base else copy(origin = lastReading - elapsed)
     }
 }
+
+internal fun Timebase?.onBoot(boot: Int) = this?.takeIf { boot >= 0 && it.boot == boot }
 
 private const val CLOCK_TOLERANCE = 5000L
 
@@ -33,10 +35,12 @@ fun Running.clockChange(at: Long, wall: Long): Long? {
     return if (abs(shift) < CLOCK_TOLERANCE) 0L else shift
 }
 
-fun Running.stopAt(requested: Long, lastReading: Long): Long {
-    val limit = prefs.endRule.deadline(this) ?: start + MAX_NIGHT
-    return maxOf(requested, lastReading).coerceIn(start + 1000, limit)
-}
+internal val Running.finishLimit get() = prefs.endRule.deadline(this) ?: start + MAX_NIGHT
+
+internal fun Running.canResume(at: Long) = at in start until finishLimit
+
+fun Running.stopAt(requested: Long, lastReading: Long) =
+    maxOf(requested, lastReading).coerceIn(start + 1000, finishLimit)
 
 /** Only countdowns move with a change to the system clock. Calendar alarms keep local time. */
 fun Alarm.shiftTimer(delta: Long): Alarm {
@@ -56,7 +60,7 @@ data class Ring(
     val occurrence: String = newId(),
 ) {
     fun startElapsed(current: Timebase): Long {
-        val base = if (current.boot >= 0 && current.boot == clock?.boot) clock else current
+        val base = clock.onBoot(current.boot) ?: current
         return started - base.origin
     }
 

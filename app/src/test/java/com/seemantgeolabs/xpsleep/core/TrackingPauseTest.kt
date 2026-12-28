@@ -13,7 +13,7 @@ class TrackingPauseTest {
         val old = json.decodeFromString<Running>("""{"start":$start,"prefs":{},"paused":true}""")
         assertFalse(old.prefs.flipPause)
         assertNull(old.resumeAt)
-        assertNull(old.resumeElapsed)
+        assertNull(old.pauseCheckElapsed)
         assertFalse(old.resumeDue(start + DAY))
         assertEquals(start + HOUR, old.pauseEnd(start + HOUR))
         val paused = requireNotNull(run.changePause(start, 0, 0))
@@ -23,7 +23,7 @@ class TrackingPauseTest {
         assertFalse(paused.resumeDue(start + DAY))
         assertFalse(paused.needsSensors)
         assertEquals(run.copy(pauseRevision = 2), paused.changePause(start + DAY, 0, 1))
-        assertNull(run.resumeElapsed)
+        assertNull(run.pauseCheckElapsed)
         assertFalse(run.resumeDue(start + DAY))
     }
 
@@ -54,7 +54,7 @@ class TrackingPauseTest {
             assertEquals(run.copy(pauseRevision = 2), resumed)
             assertNull(resumed.changePause(end, 0, 1))
             assertFalse(resumed.resumeDue(end))
-            assertNull(resumed.resumeElapsed)
+            assertNull(resumed.pauseCheckElapsed)
         }
     }
 
@@ -62,12 +62,12 @@ class TrackingPauseTest {
         val paused = requireNotNull(run.changePause(start + MINUTE, 5, 0))
         val restored = json.decodeFromString<Running>(json.encodeToString(paused))
         assertEquals(paused, restored)
-        assertNull(paused.copy(clock = null).resumeElapsed)
+        assertNull(paused.copy(clock = null).pauseCheckElapsed)
         for (offset in listOf(-DAY, 0, 45 * MINUTE, DAY)) {
             val current = Timebase(base.boot, base.origin + offset)
             val resumed = restored.copy(clock = current.resume(restored.clock, DAY + 2 * MINUTE, start + MINUTE), clockShift = offset)
-            assertEquals(DAY + 6 * MINUTE, resumed.resumeElapsed)
-            assertEquals(start + 6 * MINUTE, requireNotNull(resumed.clock).at(requireNotNull(resumed.resumeElapsed)))
+            assertEquals(DAY + 6 * MINUTE, resumed.pauseCheckElapsed)
+            assertEquals(start + 6 * MINUTE, requireNotNull(resumed.clock).at(requireNotNull(resumed.pauseCheckElapsed)))
             assertFalse(resumed.resumeDue(start + 6 * MINUTE - 1))
             assertTrue(resumed.resumeDue(start + 6 * MINUTE))
         }

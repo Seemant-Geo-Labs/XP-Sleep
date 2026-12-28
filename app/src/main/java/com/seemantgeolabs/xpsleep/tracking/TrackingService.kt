@@ -14,6 +14,7 @@ import com.seemantgeolabs.xpsleep.alarms.allows
 import com.seemantgeolabs.xpsleep.alarms.bedtimeNotification
 import com.seemantgeolabs.xpsleep.audio.SoundService
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.data.Recovery
 import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.*
 import com.seemantgeolabs.xpsleep.sensors.SessionSensors
@@ -115,6 +116,7 @@ class TrackingService : Service() {
     private fun onBattery(reading: Battery) {
         waiting?.let { updateWait(it.window.id); return }
         val engine = tracker ?: return
+        if (engine.time() >= engine.run.finishLimit) return finish(false)
         val saving = engine.run.savingPower
         engine.updateBattery(reading)
         if (saving != engine.run.savingPower) {
@@ -200,6 +202,7 @@ class TrackingService : Service() {
     }
 
     private fun action(current: Tracker, intent: Intent) {
+        if (current.time() >= current.run.finishLimit) return finish(intent.action == DISCARD)
         val value = intent.getStringExtra("value").orEmpty()
         when (intent.action) {
             ResumeTimer.CHECK -> {
@@ -283,19 +286,18 @@ class TrackingService : Service() {
         val saved = requireNotNull(store.checkpoint())
         val clock = timebase().resume(saved.run.clock, SystemClock.elapsedRealtime(), saved.lastTime)
         val run = saved.run.copy(clock = clock)
-        val checkpoint = saved.copy(run = run)
-        if (clock.read() - run.start !in 0 until MAX_NIGHT) {
+        val at = clock.read()
+        if (run.prefs.endRule.expires(run, at)) {
+            complete(store.recover(saved.run, Recovery.LIMIT))
+            return
+        }
+        if (!run.canResume(at)) {
             live.value = Live(error = "This session can be saved up to its last reading.")
             stopSelf(lastStartId)
             return
         }
-        if (run.prefs.endRule.expires(run, clock.read())) {
-            tracker = Tracker(this, scope, checkpoint, allowMic = false)
-            finish(false)
-            return
-        }
         val access = newAccess ?: upgrade(run.prefs)
-        val engine = Tracker(this, scope, checkpoint, access.microphone, sensors)
+        val engine = Tracker(this, scope, saved.copy(run = run), access.microphone, sensors)
         tracker = engine
         engine.start(resumed, battery.current)
         engine.checkPause(engine.time())
@@ -347,7 +349,7 @@ class TrackingService : Service() {
         timer = scope.launch {
             while (isActive) {
                 val interval = if (engine.run.needsSensors) 1000L else 5000L
-                val remaining = engine.run.resumeElapsed?.minus(SystemClock.elapsedRealtime())
+                val remaining = engine.run.pauseCheckElapsed?.minus(SystemClock.elapsedRealtime())
                 delay(remaining?.coerceIn(1L, interval) ?: interval)
                 launchSafe { update(engine) }.join()
             }
@@ -424,6 +426,7 @@ class TrackingService : Service() {
     private fun foreground(run: Running?, serviceTypes: Int = types) {
         val label = when {
             run == null -> "Starting sleep tracking"
+            run.finishesDuringPause -> "Paused · finishes in"
             run.savingPower -> "Saving battery · sensors off"
             run.resumeAt != null -> "Paused · resumes in"
             run.paused && run.prefs.timerOnly -> "Sleep timer paused"
@@ -438,8 +441,9 @@ class TrackingService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (run != null) {
             fun command(action: String) = PendingIntent.getService(this, action.hashCode(), control(this, action, run), PI_FLAGS)
-            note.setWhen((run.resumeAt ?: run.start) + run.clockShift).setUsesChronometer(true)
-                .setChronometerCountDown(run.resumeAt != null)
+            val check = run.pauseCheckAt
+            note.setWhen((check ?: run.start) + run.clockShift).setUsesChronometer(true)
+                .setChronometerCountDown(check != null)
                 .addAction(0, if (run.paused) "Resume" else "Pause", command(PAUSE))
                 .addAction(0, "I’m awake", command(AWAKE)).addAction(0, "End & save", command(STOP))
         }
@@ -448,7 +452,10 @@ class TrackingService : Service() {
 
     private fun finish(discard: Boolean) {
         val engine = tracker ?: return
-        val result = engine.finish(discard, engine.time())
+        complete(engine.finish(discard, engine.time()))
+    }
+
+    private fun complete(result: Session?) {
         releaseSession()
         SoundService.stop()
         if (result != null && store.state.value.prefs.screens.reportNotification) {

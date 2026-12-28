@@ -69,7 +69,7 @@ object Analysis {
     fun estimatedSeconds(samples: List<Sample>) = NightReview(samples).sleepSec
 
     fun finish(run: Running, end: Long, input: List<Sample>, markers: List<Event>): Session {
-        val stop = end.coerceIn(run.start + 1000, run.start + MAX_NIGHT)
+        val stop = run.stopAt(end, run.start)
         val events = run.finishedMarkers(stop, markers)
         if (run.prefs.timerOnly) return run.timerResult(stop, events)
         val samples = input.filterTo(mutableListOf()) { it.at >= run.start && it.at + it.seconds * 1000 <= stop + 999 }

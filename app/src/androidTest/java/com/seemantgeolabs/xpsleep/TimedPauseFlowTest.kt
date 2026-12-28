@@ -170,8 +170,13 @@ class TimedPauseFlowTest : TrackingFixture() {
         store.begin(saved)
         store.append(saved, Sample(start, 56 * 60, Phase.QUIET, movement = 0),
             listOf(Event(at, EventType.PAUSE), Event(at + 2 * MINUTE, EventType.NOTE)))
-        waitFor("Resume tracking")
-        tap("Resume tracking")
+        waitFor("Save at time limit")
+        ui.onNodeWithText("Time limit reached").assertExists()
+        ui.onNodeWithText("limit passed during your break.", substring = true).assertExists()
+        ui.onNodeWithText("Resume tracking").assertDoesNotExist()
+        ui.onNodeWithText("Save to last checkpoint").assertDoesNotExist()
+        ui.onNodeWithText("Resumes in", substring = true).assertDoesNotExist()
+        tap("Save at time limit")
         ui.waitUntil(8000) { store.open().active == null }
         val session = requireNotNull(store.session(run.id))
         assertEquals(start + HOUR, session.night.end)
@@ -180,6 +185,45 @@ class TimedPauseFlowTest : TrackingFixture() {
         assertEquals(Sample(at, 240, Phase.PAUSED), session.samples.last())
         assertTrue(session.events.none { it.type == EventType.RESUME })
         assertNull(TrackingService.live.value.running)
+    }
+
+    @Test fun aLongBreakCountsDownToAutomaticFinishAndLeavesTheGoalAlarmSet() {
+        val settings = store.configure { it.copy(endRule = EndRule(60)) }
+        val limit = now() + 18_000
+        val start = limit - HOUR
+        val alarm = settings.goalAlarm().toAlarm(start, settings)
+        val run = Running(start, settings, clock = context.timebase(), goalAlarmId = alarm.id)
+        val pause = limit - MINUTE
+        val saved = requireNotNull(run.changePause(pause, 5, 0))
+        store.begin(saved, alarm, settings)
+        store.append(saved, Sample(start, 59 * 60, Phase.QUIET, movement = 0),
+            listOf(Event(start, EventType.START), Event(pause, EventType.PAUSE)))
+        waitFor("Resume tracking")
+        ui.onNodeWithText("The session will finish during this break unless you resume early.").assertExists()
+        tap("Resume tracking")
+        waitFor("Resume")
+        assertEquals(saved.id, active.id)
+        assertTrue(active.paused)
+        assertEquals(limit + 4 * MINUTE, active.resumeAt)
+        ui.onNodeWithText("Finishes in", substring = true).assertExists()
+        ui.onNodeWithText("Resumes in", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("Tap Resume to track again before the session ends.").assertExists()
+        val notice = runBlocking { context.awaitNotice(TRACK_ID, limit) }
+        assertEquals("Paused · finishes in", notice.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(notice.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        assertEquals(alarm.fixed, system.nextAlarmClock?.triggerTime)
+        assertTrue(now() < limit)
+        ui.waitUntil(26_000) { store.state.value.active == null && TrackingService.live.value.running == null }
+        assertTrue(now() >= limit)
+        val result = requireNotNull(store.session(saved.id))
+        assertEquals(limit, result.night.end)
+        assertEquals(60, result.pausedSeconds())
+        assertEquals(Sample(pause, 60, Phase.PAUSED), result.samples.last())
+        assertEquals(listOf(EventType.START, EventType.PAUSE, EventType.STOP), result.events.map { it.type })
+        assertEquals(59 * 60, result.night.sleepSec)
+        assertEquals(0, result.night.unknownSec)
+        assertEquals(alarm, clock.book.armed?.alarm)
+        assertEquals(alarm.fixed, system.nextAlarmClock?.triggerTime)
     }
 
     @Test fun resumeAfterTheDeadlineKeepsTheGapAndHonorsBatteryReserve() = runBlocking {

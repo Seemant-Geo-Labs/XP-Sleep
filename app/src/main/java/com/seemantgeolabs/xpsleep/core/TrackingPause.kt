@@ -7,19 +7,25 @@ internal val Running.detectFlip get() = needsSensors && prefs.motion && prefs.fl
 
 /** Reject an old control even if a later pause of this same session is already in progress. */
 internal fun Running.changePause(at: Long, minutes: Int, revision: Int): Running? {
-    if (at < start || revision != pauseRevision) return null
+    if (!canResume(at) || revision != pauseRevision) return null
     if (minutes != 0 && (paused || minutes !in pauseLengths)) return null
     val until = if (minutes == 0) null else at + minutes * MINUTE
     return copy(paused = !paused, pauseRevision = pauseRevision + 1, resumeAt = until)
 }
 
-internal fun Running.resumeDue(at: Long) = paused && resumeAt != null && at >= resumeAt
+/** A timed break can outlast the session. Keep the requested duration in the checkpoint. */
+internal val Running.pauseCheckAt: Long?
+    get() = if (paused && resumeAt != null) minOf(resumeAt, finishLimit) else null
+
+internal val Running.finishesDuringPause get() = pauseCheckAt == finishLimit
+
+internal fun Running.resumeDue(at: Long) = paused && resumeAt != null && resumeAt < finishLimit && at >= resumeAt
 
 /** Time spent waiting for Android after the requested pause is a measurement gap. */
-internal fun Running.pauseEnd(at: Long) = minOf(at, resumeAt ?: at)
+internal fun Running.pauseEnd(at: Long) = minOf(at, pauseCheckAt ?: at)
 
-internal val Running.resumeElapsed: Long?
-    get() = if (paused && resumeAt != null && clock != null) resumeAt - clock.origin else null
+internal val Running.pauseCheckElapsed: Long?
+    get() = clock?.let { base -> pauseCheckAt?.minus(base.origin) }
 
 /** A sensor checkpoint describes no activity after the last reading, except a requested timed break. */
 internal fun Running.recoveryStop(at: Long, lastTime: Long): Long {
@@ -48,12 +54,32 @@ internal fun Running.pendingPause(stop: Long, samples: List<Sample>, markers: Li
     }
 }
 
+private fun Running.pendingResume(stop: Long, markers: List<Event>) = resumeAt?.takeIf { at ->
+    resumeDue(stop) && markers.none { it.type == EventType.RESUME && it.at == at }
+}
+
+/** A pause end determines the recorded duration. Reserve its place before adding summary markers. */
+internal fun Running.closingEvents(
+    stop: Long, markers: List<Event>, battery: Battery? = null, missingReadings: Boolean = false,
+): List<Event> {
+    val slots = MAX_EVENTS - markers.size - if (pendingResume(stop, markers) != null) 1 else 0
+    if (slots < 1 || markers.any { it.type == EventType.STOP && it.at == stop }) return emptyList()
+    val missedRestart = !prefs.timerOnly && !savingPower && resumeDue(stop) && stop - pauseEnd(stop) > 5000
+    return buildList {
+        if (slots > 1 && (missingReadings || missedRestart) && markers.none { it.type == EventType.GAP && it.at == stop }) {
+            add(Event(stop, EventType.GAP))
+        }
+        add(Event(stop, EventType.STOP, battery = battery))
+    }
+}
+
 /** A recovered timer can be saved directly without ever reconnecting a sensor. */
 internal fun Running.finishedMarkers(stop: Long, markers: List<Event>): List<Event> {
     val kept = markers.filterTo(mutableListOf()) { it.at in start..stop }
-    if (resumeDue(stop) && kept.size < MAX_EVENTS) {
-        kept += Event(requireNotNull(resumeAt), EventType.RESUME, "Timed pause ended")
+    val resume = pendingResume(stop, kept)
+    if (resume != null && kept.size < MAX_EVENTS) {
+        kept += Event(resume, EventType.RESUME, "Timed pause ended")
     }
-    kept.sortBy { it.at }
+    kept.sortWith(compareBy<Event> { it.at }.thenBy { it.type == EventType.STOP })
     return kept
 }

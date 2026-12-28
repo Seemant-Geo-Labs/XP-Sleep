@@ -33,13 +33,17 @@ internal val Preferences.canMeasureRest get() = !timerOnly && hasActivitySensor
 fun Preferences.goalAlarm(extraMin: Int = 0, smart: Boolean = true) =
     GoalAlarm(bedtimeInputs(), alarmDefaults, extraMin, smart && hasActivitySensor)
 
-internal fun Running.canEvaluate(alarm: Alarm) =
-    alarm.kind != AlarmKind.GOAL || goalAlarmId == alarm.id
+/** A countdown can outlive its journal entry. Only its own session may wake it early. */
+internal fun Running.canEvaluate(alarm: Alarm) = when (alarm.kind) {
+    AlarmKind.REGULAR -> true
+    AlarmKind.GOAL -> goalAlarmId == alarm.id
+    AlarmKind.NAP -> napAlarmId == alarm.id
+    else -> false
+}
 
 /** Keep the calendar and upcoming alarms consistent after a countdown's session ends. */
 internal fun Alarm.hasSmartWindow(prefs: Preferences, active: Running?) = smartMin > 0 && when (kind) {
-    AlarmKind.GOAL -> active?.canEvaluate(this) == true
-    AlarmKind.NAP -> active?.napAlarmId == id
+    AlarmKind.GOAL, AlarmKind.NAP -> active?.canEvaluate(this) == true
     AlarmKind.REGULAR -> active?.prefs?.canMeasureRest == true ||
         !prefs.timerOnly && (prefs.hasActivitySensor || prefs.autoTrack || options.smartStart)
     else -> false

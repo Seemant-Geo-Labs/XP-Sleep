@@ -11,6 +11,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.data.Recovery
 import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.*
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
@@ -251,6 +252,10 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
         if ((nap != null || goal != null) && !clock.exact) { go(Page.HEALTH); return }
         val time = android.os.SystemClock.elapsedRealtime()
         if (time - startTime < 1500 || startRequest != null || requestingPermissions || TrackingService.live.value.starting) return
+        if (resume != null && !resume.canResume(resume.clock.onBoot(context.timebase().boot)?.read() ?: now())) {
+            show("This session can no longer resume. Review the saved readings.")
+            return
+        }
         startTime = time
         startRequest = StartRequest(nap, tags, goal, resume?.prefs ?: data.prefs, data.startVersion())
     }
@@ -270,22 +275,13 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
         }.onFailure { show("Open XP-Sleep and check permissions to start tracking.") }
     }
 
-    fun recover(expected: Running, discard: Boolean) {
+    internal fun recover(expected: Running, choice: Recovery) {
         var saved: String? = null
         work("Recovering session", {
             val current = TrackingService.live.value
             require(current.running == null && !current.starting) { "Tracking is already running." }
-            val cp = requireNotNull(store.checkpoint())
-            require(cp.run == expected) { "The session changed. Check the current session and try again." }
-            val result = if (discard) null else {
-                val elapsed = android.os.SystemClock.elapsedRealtime()
-                val last = cp.lastTime
-                val at = context.timebase().resume(cp.run.clock, elapsed, last).at(elapsed)
-                Analysis.finish(cp.run, cp.run.recoveryStop(at, last), cp.samples, cp.events)
-            }
-            store.end(cp.run.id, result)
-            cp.run.napAlarmId?.let { clock.finishNap(it, discard) }
-            saved = result?.night?.id
+            saved = store.recover(expected, choice)?.night?.id
+            expected.napAlarmId?.let { clock.finishNap(it, choice == Recovery.DISCARD) }
         }) { HomeWidget.refresh(context); saved?.let(::report) }
     }
 

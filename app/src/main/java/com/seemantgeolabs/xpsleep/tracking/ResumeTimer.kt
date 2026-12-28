@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.core.Running
-import com.seemantgeolabs.xpsleep.core.resumeElapsed
+import com.seemantgeolabs.xpsleep.core.pauseCheckElapsed
 import com.seemantgeolabs.xpsleep.platform.PI_FLAGS
 import java.io.Closeable
 
@@ -21,7 +21,7 @@ internal class ResumeTimer(private val context: Context) : Closeable {
 
     @Synchronized fun set(run: Running) {
         close()
-        val at = run.resumeElapsed ?: return
+        val at = run.pauseCheckElapsed ?: return
         val intent = Intent(context, TrackingService::class.java).setAction(CHECK)
             .addCategory("${run.id}:${run.pauseRevision}")
             .putExtra("id", run.id).putExtra("revision", run.pauseRevision)

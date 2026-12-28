@@ -9,6 +9,7 @@ import com.seemantgeolabs.xpsleep.tracking.Tracker
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +57,123 @@ class TrackerBoundaryTest : TrackerFixture() {
     @Test fun batteryReserveInvalidatesAQueuedEarlyWake() = interruptEarlyWake { engine, _ ->
         engine.updateBattery(Battery(10, false))
         assertTrue(engine.run.savingPower)
+    }
+
+    @Test fun theFinishLimitCannotHideAStallAndBackdateTheLastMinuteOfReadings() = runBlocking {
+        val run = Running(now() - 65 * MINUTE, options.copy(endRule = EndRule(60)), clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, rest = 59).use { engine ->
+            input.movement(false)
+            val delayed = limit + 1
+            assertTrue(engine.shouldFinish(delayed))
+            val saved = requireNotNull(engine.finish(false, delayed))
+            assertEquals(limit, saved.night.end)
+            assertEquals(59, saved.samples.size)
+            assertEquals(59 * 60, saved.night.sleepSec)
+            assertEquals(60, saved.night.unknownSec)
+            assertEquals(limit, saved.events.single { it.type == EventType.GAP }.at)
+            assertEquals(limit, saved.events.last().at)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun aLateAutomaticFinishDropsMixedReadingsButRetainsAnExplicitAwakeMarker() = runBlocking {
+        val run = Running(now() - 61 * MINUTE, options.copy(endRule = EndRule(60)), clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, rest = 59).use { engine ->
+            input.movement(false, 300)
+            engine.mark(EventType.WAKE, limit - 30_000)
+            input.movement(true, 310)
+            input.window.pulse(HeartReading(80, oxygen = 95))
+            val saved = requireNotNull(engine.finish(false, limit + 1000))
+            assertEquals(limit, saved.night.end)
+            assertEquals(0, saved.night.unknownSec)
+            assertEquals(3570, saved.night.sleepSec)
+            assertEquals(1, saved.night.awakeCount)
+            assertEquals(Sample(limit - 30_000, 30, Phase.AWAKE, awakeCause = AwakeCause.MARKER), saved.samples.last())
+            assertNull(saved.night.avgBpm)
+            assertNull(saved.night.avgOxygen)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun theFinalReadingCanStillBeSavedWithinTheLastSecondOfTheFinishLimit() = runBlocking {
+        val run = Running(now() - 61 * MINUTE, options.copy(endRule = EndRule(60)), clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, rest = 59).use { engine ->
+            input.movement(false, 300)
+            engine.tick(limit - 30_000)
+            input.movement(false, 309)
+            val saved = requireNotNull(engine.finish(false, limit + 999))
+            assertEquals(limit, saved.night.end)
+            assertEquals(3600, saved.night.sleepSec)
+            assertEquals(0, saved.night.unknownSec)
+            assertEquals(Sample(limit - 30_000, 30, Phase.STILL, movement = 0), saved.samples.last())
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun finishingLateWithoutAMarkerLeavesTheMixedIntervalUnmeasured() = runBlocking {
+        val run = Running(now() - 61 * MINUTE, options.copy(endRule = EndRule(60)), clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, rest = 59).use { engine ->
+            input.movement(false, 300)
+            engine.tick(limit - 30_000)
+            input.movement(true, 500)
+            val saved = requireNotNull(engine.finish(false, limit + 20_000))
+            assertEquals(limit, saved.night.end)
+            assertEquals(3570, saved.night.sleepSec)
+            assertEquals(30, saved.night.unknownSec)
+            assertEquals(Sample(limit - 30_000, 30, Phase.UNKNOWN), saved.samples.last())
+            assertEquals(0, saved.night.awakeCount)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun aClipCompletingAfterAutomaticFinishCannotSaveAudioOrTriggerACue() = runBlocking {
+        val settings = options.copy(endRule = EndRule(60), noise = true, clips = true, nudge = true)
+        val run = Running(now() - HOUR - 1500, settings, clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, mic = true, rest = 59).use { engine ->
+            input.movement(false, 300)
+            engine.tick(limit - 30_000)
+            val raw = ShortArray(1600) { 400 }
+            input.emit(Event(limit - 18_000, EventType.SNORE), null)
+            input.emit(Event(limit - 2000, EventType.SNORE), raw)
+            input.emit(Event(limit, EventType.BABY), null)
+            yield()
+            assertTrue(raw.all { it.toInt() == 0 })
+            val pending = requireNotNull(store.checkpoint())
+            assertTrue(pending.events.none { it.clip != null || it.type == EventType.NUDGE || it.type == EventType.BABY })
+            val saved = requireNotNull(engine.finish(false, engine.time()))
+            assertEquals(limit, saved.night.end)
+            assertEquals(0, saved.night.clipCount)
+            assertEquals(listOf(EventType.START, EventType.SNORE, EventType.SNORE, EventType.STOP), saved.events.map { it.type })
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun lateControlsAndABackgroundUpdateCannotRestartSensorsOrAddMarkersPastTheLimit() = runBlocking {
+        val run = Running(now() - 61 * MINUTE, options.copy(endRule = EndRule(60)), clock = context.timebase())
+        val limit = run.start + HOUR
+        tracker(run, rest = 59).use { engine ->
+            assertTrue(engine.pause(limit - MINUTE, 5))
+            assertFalse(input.running)
+            assertFalse(engine.pause(limit))
+            assertFalse(engine.checkPause(limit + 4 * MINUTE))
+            engine.mark(EventType.WAKE, limit + 1)
+            val late = engine.tick(limit + 4 * MINUTE)
+            assertTrue(engine.shouldFinish(limit))
+            assertTrue(engine.run.paused)
+            assertFalse(input.running)
+            assertEquals(Sample(limit - MINUTE, 60, Phase.PAUSED), late.recent.last())
+            assertEquals(listOf(EventType.START, EventType.PAUSE), late.markers.map { it.type })
+            val saved = requireNotNull(engine.finish(false, limit + 4 * MINUTE))
+            assertEquals(limit, saved.night.end)
+            assertEquals(60, saved.pausedSeconds())
+            assertEquals(late.recent, saved.samples)
+            assertEquals(saved, store.session(run.id))
+        }
     }
 
     @Test fun successiveAwakeMarkersKeepTheReasonAndDurationBeforeEachChange() = runBlocking {
