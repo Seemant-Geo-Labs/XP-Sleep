@@ -89,6 +89,8 @@ Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet.
 
 XP-Sleep keeps sparse readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 
+Sonar checks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. A weak echo or a microphone interruption of at least one second restarts the check. A steady fan or someone else moving nearby can still affect the result. A missing estimate means the phone couldn’t identify a sustained pattern.
+
 **Journal → Recordings** appears when you have saved clips. Filter by wake date, sound or star, listen to one clip or a page of up to 12, and tap a label to open that sleep report. Leaving the screen or switching apps stops playback. Waveforms and peak levels come from the saved audio. A peak in dBFS measures the digital recording level; it cannot tell you the room’s loudness in decibels. Stars protect clips from automatic cleanup. Deleting a clip keeps its event label. Saving a WAV creates a separate, unencrypted copy.
 
 **Settings → Home and mornings** lets you choose a launch tab, the screen to show after tracking, alarm list order and report notifications. Turn on **Rate before results** to record how rested you feel before viewing a new report. Tap a star or choose **Set exact rating** for quarter stars from 0 to 5. Zero counts as a rating. Skip or clear a rating to leave it out of comparisons.

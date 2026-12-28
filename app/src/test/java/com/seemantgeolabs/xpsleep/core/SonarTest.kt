@@ -84,6 +84,7 @@ class SonarTest {
         assertNull(respiration(envelope(15), 1))
         assertNull(respiration(doubleArrayOf(), 0))
         assertNull(respiration(envelope(15).apply { this[40] = Double.NaN }, hz))
+        assertNull(respiration(DoubleArray(750) { Double.MAX_VALUE }, hz))
     }
 
     @Test fun weakIrregularOrTooFastMotionDoesNotBecomeABreathEstimate() {

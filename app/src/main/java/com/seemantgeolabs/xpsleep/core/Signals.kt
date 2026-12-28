@@ -126,14 +126,17 @@ class Sonar(frequency: Int) {
     private var frames = 0
     private var smooth = 0.0
     private var breath: Int? = null
-    private var good = false
+    private var lastFrame: Long? = null
     private var prevI = 0.0
     private var prevQ = 0.0
 
     fun probe(): ShortArray = ShortArray(FRAME) { (carrier.y[it] * 3276).roundToInt().toShort() }
 
-    fun process(pcm: ShortArray): Echo {
+    fun process(pcm: ShortArray, elapsed: Long? = null): Echo {
         require(pcm.size >= FRAME)
+        val before = lastFrame
+        lastFrame = elapsed
+        if (before != null && elapsed != null && elapsed - before !in 0 until 1000L) reset()
         carrier.read(pcm)
         lower.read(pcm)
         upper.read(pcm)
@@ -141,18 +144,14 @@ class Sonar(frequency: Int) {
         val noise = max(1.0, (lower.magnitude + upper.magnitude) / 2)
         val snr = (20 * log10(max(1.0, amp) / noise)).roundToInt()
         if (snr < 12 || amp < 8.0 || amp > 31000) {
-            good = false
-            frames = 0
-            smooth = 0.0
-            breath = null
+            reset()
             return Echo(null, snr, null)
         }
         val change = hypot(carrier.i - prevI, carrier.q - prevQ)
         prevI = carrier.i
         prevQ = carrier.q
         val motion = ((change - 2.2 * noise).coerceAtLeast(0.0) / amp * 1100).coerceAtMost(100.0)
-        smooth = if (good) smooth * 0.82 + motion * 0.18 else 0.0
-        good = true
+        smooth = if (frames == 0) 0.0 else smooth * 0.82 + motion * 0.18
         envelope[frames % envelope.size] = amp
         frames++
         if (frames >= envelope.size && frames % (5 * FPS) == 0) {
@@ -160,6 +159,11 @@ class Sonar(frequency: Int) {
             breath = respiration(series, FPS)
         }
         return Echo(smooth.roundToInt(), snr, breath)
+    }
+
+    private fun reset() {
+        frames = 0
+        breath = null
     }
 }
 
@@ -175,20 +179,46 @@ fun respiration(samples: DoubleArray, hz: Int): Int? {
     }
     val signal = DoubleArray(samples.size) { mean(it, hz / 4) - mean(it, hz * 3) }
     val rms = sqrt(signal.sumOf { it * it } / signal.size)
-    if (rms < max(0.35, samples.average().absoluteValue * 0.0005)) return null
-    // Inspect shorter cycles as well. A 1.5 s vibration also repeats every 3 s;
-    // treating its second peak as the first would report 20 breaths per minute.
-    val first = max(1, hz / 2)
-    val corr = DoubleArray(hz * 10 + 2)
-    for (lag in first - 1..corr.lastIndex) corr[lag] = correlation(signal, lag)
+    if (!rms.isFinite() || rms < max(0.35, samples.average().absoluteValue * 0.0005)) return null
+    val lag = cycleLength(signal, hz) ?: return null
+    if (!sustained(signal, lag, rms)) return null
+    return (60.0 * hz / lag).roundToInt()
+}
+
+/** Check even the shortest delays. A fast vibration can also repeat at a much longer lag. */
+private fun cycleLength(signal: DoubleArray, hz: Int): Int? {
+    val corr = DoubleArray(hz * 10 + 2) { correlation(signal, it) }
     val peak = (2 * hz..10 * hz).maxOf { corr[it] }
     if (peak < 0.65) return null
     val minimum = max(0.65, peak * 0.90)
-    val lag = (first..10 * hz).firstOrNull {
+    val lag = (1..10 * hz).firstOrNull {
         corr[it] >= minimum && corr[it] > corr[it - 1] && corr[it] >= corr[it + 1]
     } ?: return null
-    if (lag < 2 * hz) return null
-    return (60.0 * hz / lag).roundToInt()
+    return lag.takeIf { it >= 2 * hz }
+}
+
+/**
+ * Normalized correlation can be high when only a brief burst repeats. Project each sliding
+ * third of the recording onto the candidate frequency. Require a contribution throughout.
+ */
+private fun sustained(signal: DoubleArray, lag: Int, rms: Double): Boolean {
+    val width = signal.size / 3
+    val minimum = width * rms * 0.25
+    val x = DoubleArray(lag) { cos(2 * PI * it / lag) }
+    val y = DoubleArray(lag) { sin(2 * PI * it / lag) }
+    var real = 0.0
+    var imaginary = 0.0
+    for (i in signal.indices) {
+        real += signal[i] * x[i % lag]
+        imaginary += signal[i] * y[i % lag]
+        val out = i - width
+        if (out >= 0) {
+            real -= signal[out] * x[out % lag]
+            imaginary -= signal[out] * y[out % lag]
+        }
+        if (i + 1 >= width && hypot(real, imaginary) < minimum) return false
+    }
+    return true
 }
 
 private fun correlation(signal: DoubleArray, lag: Int): Double {

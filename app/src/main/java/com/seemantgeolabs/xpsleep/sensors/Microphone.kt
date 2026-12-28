@@ -158,7 +158,7 @@ class Microphone(
                     sonar = null
                     if (!prefs.noise) break
                 }
-                sonar?.let { window.echo(it.process(block)) }
+                sonar?.let { window.echo(it.process(block, android.os.SystemClock.elapsedRealtime())) }
                 if (sounds == null) continue
                 if (rate == Sonar.RATE) { down.apply(block, speech); sounds.feed(speech) }
                 else sounds.feed(block)
