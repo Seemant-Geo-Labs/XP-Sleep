@@ -15,6 +15,24 @@ class NightReviewTest {
         id = "earlier$days", start = start - days * DAY, end = today.end - days * DAY,
     )
 
+    @Test fun wholeSecondSamplesMayOverrunTheEndByLessThanASecond() {
+        val run = Running(start, Preferences())
+        val sample = Sample(start + 1000, 30, Phase.QUIET, bpm = 63)
+        val end = sample.at + 30_000
+        for (overrun in listOf(0L, 1L, 999L)) {
+            val session = Analysis.finish(run, end - overrun, listOf(sample), emptyList())
+            assertEquals(listOf(sample), session.samples)
+            assertEquals(30, session.night.sleepSec)
+            assertEquals(63, session.night.avgBpm)
+            assertEquals(1, session.night.latencySec)
+        }
+        val stopped = Analysis.finish(run, end - 1000, listOf(sample), emptyList())
+        assertTrue(stopped.samples.isEmpty())
+        assertNull(stopped.night.avgBpm)
+        assertEquals(30, stopped.night.unknownSec)
+        assertFalse(stopped.night.hasSleepEstimate)
+    }
+
     @Test fun displayedContributionsAlwaysMatchTheWeightedScore() {
         for (minutes in listOf(0, 1, 2, 197, 300, 383, 479, 480, 530)) {
             val n = today.copy(end = start + 600 * MINUTE, sleepSec = minutes * 60, unknownSec = 3600)

@@ -102,6 +102,8 @@ class AlarmWeeksTest {
     }
 
     @Test fun weekRulesCannotBeAttachedToOneTimeAlarmsOrShiftRotations() {
+        val noAnchor = alternate.repeat.copy(firstWeek = null)
+        assertThrows(IllegalArgumentException::class.java) { noAnchor.enabled(lastMonday, 127) }
         for (a in listOf(odd, even, alternate)) {
             assertThrows(IllegalArgumentException::class.java) { a.copy(days = 0).checked() }
             assertThrows(IllegalArgumentException::class.java) { a.copy(days = 127, repeat = a.repeat.copy(firstShift = 0)).checked() }

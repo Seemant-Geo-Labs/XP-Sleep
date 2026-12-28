@@ -124,6 +124,7 @@ class TrackingRulesTest {
         assertNull(n.napAdjustment(samples, nap.copy(fixed = adjusted), at))
         assertNull(n.napAdjustment(samples, nap.copy(fixed = adjusted - 1), at))
         assertNull(n.napAdjustment(samples, nap.copy(kind = AlarmKind.SNOOZE), at))
+        assertThrows(IllegalArgumentException::class.java) { n.napAdjustment(samples, nap.copy(fixed = null), at) }
         assertNull(run.napAdjustment(samples, nap, at))
         assertNull(n.copy(powerAdjusted = true).napAdjustment(samples, nap, at))
         assertNull(n.copy(napAlarmId = null).napAdjustment(samples, nap, at))

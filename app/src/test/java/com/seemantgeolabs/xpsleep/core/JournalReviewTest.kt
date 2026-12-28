@@ -11,6 +11,21 @@ class JournalReviewTest {
     private val at = day.at(0, ZoneId.of("UTC"))
     private fun entry(begin: Int, end: Int) = Night(at + begin * MINUTE, at + end * MINUTE, zone = "UTC")
 
+    @Test fun theFirstTrendDayFollowsTheCutoffAndIgnoresIneligibleEntries() {
+        val early = entry(-120, 360)
+        val later = entry(420, 450).copy(nap = true)
+        val ignored = entry(-2 * 1440, -1440).copy(excluded = true)
+        val short = entry(-1300, -1299).copy(end = at - 1300 * MINUTE + 59_999, sleepSec = 59)
+        val days = listOf(later, ignored, early, short)
+        assertEquals(day, JournalDays(days).first)
+        assertEquals(day.minusDays(1), JournalDays(days, SleepDay(420)).first)
+        assertEquals(day, JournalDays(days, SleepDay(420, endDate = true)).first)
+        assertNull(JournalDays(listOf(ignored, short)).first)
+        for (invalid in listOf(SleepDay(-1), SleepDay(1440), SleepDay(0, endDate = true))) {
+            assertThrows(IllegalArgumentException::class.java) { JournalDays(days, invalid) }
+        }
+    }
+
     @Test fun trendEligibilityHasAnInclusiveMinuteAndSignalBoundary() {
         val minute = entry(0, 1).copy(sleepSec = 30, unknownSec = 30)
         assertTrue(minute.eligible)

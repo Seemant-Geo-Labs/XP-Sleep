@@ -63,6 +63,19 @@ class SonarTest {
         assertEquals(0, sonar.process(turn).movement)
     }
 
+    @Test fun changingBackgroundNoiseReducesMotionEvenWhenTheCarrierRemainsClear() {
+        val sonar = Sonar(19_000)
+        val stable = tone(19_000, 2000.0, low = 60, high = 20)
+        val masked = tone(19_000, 2070.0, low = 60, high = 20)
+        val stronger = tone(19_000, 2170.0, low = 60, high = 20)
+        assertEquals(Echo(0, 34, null), sonar.process(stable, 10))
+        assertEquals(Echo(0, 34, null), sonar.process(masked, 50))
+        // Android may deliver two complete buffers in the same millisecond.
+        assertEquals(Echo(1, 35, null), sonar.process(stronger, 50))
+        // The phase reversal contributes 18 points on top of the decaying previous movement.
+        assertEquals(Echo(19, 35, null), sonar.process(tone(19_000, 2170.0, PI, 60, 20), 90))
+    }
+
     @Test fun anUntimedFrameKeepsTheSignalButBreaksTheClockComparison() {
         val sonar = Sonar(19_000)
         val stable = tone(19_000, 2000.0)

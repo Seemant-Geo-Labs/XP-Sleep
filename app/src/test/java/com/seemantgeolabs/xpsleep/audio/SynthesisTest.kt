@@ -57,6 +57,31 @@ class SynthesisTest {
         checkTone(Tone.TIDE, Levels(8767, 2084, 624), Levels(6709, 2226, -3727), Levels(4486, 1779, -2743))
     }
 
+    @Test fun bellsKeepThePhaseOfTheirOvertonesAtAttackAndAtTheEndOfBirdsong() {
+        val pcm = ShortArray(rate * 3)
+        // Direct sine values, with room for the 8192-step waveform lookup and PCM rounding.
+        Synthesis(Tone.CHIME).render(pcm)
+        for ((ms, value) in listOf(30 to -20324, 63 to -10358, 100 to 5582, 1100 to 4979)) {
+            assertEquals("$ms ms", value.toDouble(), pcm[2 * ms * rate / 1000].toDouble(), 24.0)
+        }
+        Synthesis(Tone.BIRDS).render(pcm)
+        assertEquals(1073.0, pcm[2 * 1100 * rate / 1000].toDouble(), 9.0)
+    }
+
+    @Test fun fluteAndPulseReleaseBeforeTheRestAndStartTheNextNoteFromSilence() {
+        fun verify(tone: Tone, endMs: Int, nextMs: Int, limit: Int) {
+            val pcm = ShortArray(rate * 2)
+            Synthesis(tone).render(pcm)
+            val end = endMs * rate / 1000
+            val next = nextMs * rate / 1000
+            for (i in end - rate / 1000 until end) assertTrue(abs(pcm[i * 2].toInt()) <= limit)
+            for (i in end..next) assertEquals(0, pcm[i * 2].toInt())
+            assertTrue((next + 1 until next + rate / 100).any { abs(pcm[it * 2].toInt()) > 500 })
+        }
+        verify(Tone.FLUTE, 840, 880, 166)
+        verify(Tone.PULSE, 260, 460, 1800)
+    }
+
     @Test fun pulseLeavesASilentBreakAndReturnsAtTheSameLevel() {
         val pcm = ShortArray(rate * 6)
         Synthesis(Tone.PULSE).render(pcm)
