@@ -5,7 +5,30 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** LenAdjust uses signed whole minutes. The spelling "-1.0" marks a manual record; "-1" removes a minute. */
+internal class ExportDuration(length: Int, hours: Double?, adjustment: String) {
+    private val reported = hours?.times(3600)?.roundToInt() ?: length
+    // A minute-precision To can differ from Hours. A larger discrepancy could already include awake time.
+    private val minutes = adjustment.trim().toIntOrNull()?.takeIf {
+        it in -(reported / 60)..-1 && abs(reported - length) < 60
+    }
+    val adjusted = minutes != null
+    val sleepSec = minOf(length, reported + (minutes ?: 0) * 60)
+}
+
+/** XP-Sleep transfers carry the final summary; never apply a source adjustment twice. */
+internal fun Night.checkImportedDuration() {
+    importedLengthAdjustment.checkFinite()
+    if (!importedAdjustmentApplied) return
+    require(source == Source.SLEEP_AS_ANDROID && unknownSec == 0)
+    val minutes = requireNotNull(importedLengthAdjustment)
+    require(minutes in -2880.0..-1.0 && minutes % 1.0 == 0.0)
+    val reported = sleepSec - minutes.toInt() * 60
+    require(reported <= MAX_NIGHT / 1000 && abs(reported - totalSec) < 60)
+}
 
 /** Sleep as Android can label either end of an interval. Resolve wall times in the recording zone. */
 internal object ExportTimes {
@@ -61,26 +84,32 @@ internal fun Event.observation(): Observation? {
 
 private fun List<Observation>.averageOf(type: Vital) = filter { it.type == type }.map { it.value }.mean()
 
+/** Motion intervals use whole seconds from the start. An event at the end belongs to the final second. */
+private fun List<Sample>.intervalStart(night: Night, at: Long): Long {
+    val offset = minOf((at - night.start) / 1000, night.totalSec - 1L)
+    val second = night.start + offset * 1000
+    return readingAt(second)?.let { this[it].at } ?: second
+}
+
+private fun Sample.withReadings(values: List<Observation>) = copy(
+    bpm = values.averageOf(Vital.HR), oxygen = values.averageOf(Vital.SPO2), breaths = values.averageOf(Vital.RR),
+)
+
 /** Keep original events, use their timestamps for plots and never infer sleep from imported motion. */
 internal fun importedSession(night: Night, motion: List<Sample>, events: List<Event>): Session {
     val readings = events.mapNotNull { it.observation() }
     if (readings.isEmpty()) return Session(night, motion, events)
     val summary = night.copy(avgBpm = readings.averageOf(Vital.HR),
         avgOxygen = readings.averageOf(Vital.SPO2), avgBreaths = readings.averageOf(Vital.RR))
-    val bins = motion.ifEmpty {
-        readings.map { ((it.at - night.start) / 1000).coerceAtMost(night.totalSec - 1L) }.distinct()
-            .map { Sample(night.start + it * 1000, 1, Phase.UNKNOWN) }
+    val intervals = readings.groupByTo(linkedMapOf()) { motion.intervalStart(night, it.at) }
+    val samples = motion.mapTo(mutableListOf()) { sample ->
+        intervals.remove(sample.at)?.let { sample.withReadings(it) } ?: sample
     }
-    var cursor = 0
-    val samples = bins.mapIndexed { i, sample ->
-        val end = if (i == bins.lastIndex) night.end + 1 else sample.at + sample.seconds * 1000
-        while (cursor < readings.size && readings[cursor].at < sample.at) cursor++
-        val start = cursor
-        while (cursor < readings.size && readings[cursor].at < end) cursor++
-        val interval = readings.subList(start, cursor)
-        sample.copy(bpm = interval.averageOf(Vital.HR), oxygen = interval.averageOf(Vital.SPO2),
-            breaths = interval.averageOf(Vital.RR))
+    // A timestamp outside a motion interval provides evidence for that second alone.
+    for ((at, values) in intervals) {
+        samples += Sample(at, 1, Phase.UNKNOWN).withReadings(values)
     }
+    if (intervals.isNotEmpty()) samples.sortBy { it.at }
     return Session(summary, samples, events)
 }
 

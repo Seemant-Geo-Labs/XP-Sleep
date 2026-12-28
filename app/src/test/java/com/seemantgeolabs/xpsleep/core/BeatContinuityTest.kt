@@ -46,6 +46,19 @@ class BeatContinuityTest {
         assertNull(beats.take(false))
     }
 
+    @Test fun aReversedTimestampAndARejectedPacketBreakTheLiveRun() {
+        beats.add(regular, time)
+        assertNull(beats.live(time - 1))
+        beats.add(HeartReading(75, listOf(800, 800)), time - 1)
+        assertNull(beats.live(time))
+        val invalid = requireNotNull(BioSignals.heart(byteArrayOf(16, 60, 0, 0)))
+        beats.add(invalid, time + 1)
+        beats.add(HeartReading(60, listOf(1000)), time + 2)
+        assertNull(beats.live(time + 2))
+        assertEquals(20, beats.take(false))
+        assertNull(beats.take(false))
+    }
+
     @Test fun rmssdWeightsValidPairsRatherThanTakingTheMeanOfRuns() {
         beats.add(regular, time)
         beats.interrupt()

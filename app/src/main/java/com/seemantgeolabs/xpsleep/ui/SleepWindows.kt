@@ -30,7 +30,7 @@ fun SleepWindows(data: Trends, open: (String) -> Unit) {
     val average = data.calendar.mapNotNull { it.timing?.overlap }.mean()
     val summary = average?.let { "$it% average overlap on consecutive nights" } ?: "Time in bed by sleep day"
     Fold(Icons.Rounded.ViewTimeline, "Sleep windows", summary) {
-        key(data.until, data.days, data.tag) { WindowPage(data, open) }
+        key(data.until, data.days, data.tag, data.sleepDay) { WindowPage(data, open) }
     }
     HorizontalDivider(color = palette.outlineVariant)
 }

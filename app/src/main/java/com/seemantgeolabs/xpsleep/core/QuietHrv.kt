@@ -24,7 +24,7 @@ private fun midpoint(start: Long, end: Long) = start + (end - start) / 2000 * 10
 private data class Reading(val boundary: Long, val value: Int)
 
 private fun Sample.quietReading(): Int? {
-    if (seconds !in 1..60 || phase != Phase.QUIET && phase != Phase.STILL) return null
+    if (seconds !in 1..60 || !quiet) return null
     if (SignalMetric.HEART in sparse) return null
     if (estimatedPhase != null && estimatedPhase != Phase.QUIET && estimatedPhase != Phase.STILL) return null
     return rmssd

@@ -68,7 +68,7 @@ class Rhythm(mains: List<Night>, val freeDays: Int = 96, sleepDay: SleepDay = Sl
     val workMidpoint = middle(work)
     // Weight catch-up sleep by the number of scheduled workdays each week.
     val correctedMidpoint: Int? = when {
-        work.size < 3 || free.size < 2 || freeMidpoint == null -> null
+        work.size < 3 || free.size < 2 || freeMidpoint == null || workMidpoint == null -> null
         else -> {
             val extra = (free.map { it.sleepSec }.average() - work.map { it.sleepSec }.average()).coerceAtLeast(0.0)
             val workdays = 7 - freeDays.countOneBits()

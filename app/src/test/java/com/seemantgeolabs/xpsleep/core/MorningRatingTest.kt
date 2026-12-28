@@ -29,6 +29,7 @@ class MorningRatingTest {
         assertEquals("0.0", zero.rating.ratingText(Locale.ROOT))
         assertEquals("4.75", 4.75.ratingText(Locale.ROOT))
         assertEquals("4,25", 4.25.ratingText(Locale.GERMANY))
+        assertEquals("%.2f".format(Locale.getDefault(), 4.25), 4.25.ratingText())
         assertEquals("4.5", 4.5.ratingText(Locale.ROOT))
         assertThrows(IllegalArgumentException::class.java) { zero.copy(rating = 4.0).checked() }
         assertThrows(IllegalArgumentException::class.java) { zero.rated(-0.25).checked() }

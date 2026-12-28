@@ -56,11 +56,17 @@ class WindowFlowTest : TrackingFixture() {
         ui.onNodeWithText("Start date").assertIsSelected()
         back()
         ui.onNodeWithText("Trends").performClick()
-        tap("90 days")
+        // Pin a past range. Before noon, following today would move the range along with the cutoff.
+        tap("30 days")
+        ui.onNodeWithContentDescription("Earlier").performScrollTo().performClick()
+        waitFor("Back to today")
         ui.onNodeWithContentDescription("Filter trends by tag").performClick()
         ui.onNodeWithText("Find a tag").performTextInput("cliff")
         ui.onNode(hasText("Clifftop") and hasClickAction()).performClick()
         waitFor("Open sleep report")
+        val format = stamp("EEE, MMM d")
+        ui.onNodeWithContentDescription("Sleep day")
+            .assert(hasStateDescription("${date.minusDays(1).format(format)}: 7 h 10 min"))
         ui.onNodeWithText("Sleep days start at", substring = true).assertExists()
         tap("Open sleep report")
         val day = date.minusDays(1).format(stamp("EEE, MMM d yyyy"))
@@ -75,7 +81,12 @@ class WindowFlowTest : TrackingFixture() {
         ui.waitUntil(5000) { setting() == SleepDay() }
         ui.onNodeWithText("Start date").assertDoesNotExist()
         back()
+        waitFor("Back to today")
+        ui.onNodeWithText("Clifftop").assertExists()
+        ui.onNodeWithContentDescription("Sleep day")
+            .assert(hasStateDescription("${date.format(format)}: 7 h 35 min"))
         waitFor("View 2 entries")
+        assertEquals(records, store.state.value.history)
         assertEquals(planned, clock.book.planned)
     }
 

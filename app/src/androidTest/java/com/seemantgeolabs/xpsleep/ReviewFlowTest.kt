@@ -45,6 +45,46 @@ class ReviewFlowTest : TrackingFixture() {
         assertEquals(session, store.session(session.night.id))
     }
 
+    @Test fun recoveringACheckpointDoesNotRestartRestWithMovementAfterAGap() {
+        val start = LocalDate.now().minusDays(380).at(0)
+        val run = Running(start, Preferences())
+        val phases = listOf(Phase.MOVING, Phase.AWAKE, Phase.QUIET, Phase.MOVING, Phase.UNKNOWN,
+            Phase.MOVING, Phase.MOVING, Phase.AWAKE, Phase.QUIET, Phase.AWAKE)
+        store.begin(run)
+        phases.forEachIndexed { index, phase -> store.append(run, Sample(start + index * MINUTE, 60, phase)) }
+        waitFor("Save to journal")
+        tap("Save to journal")
+        waitFor("Sleep report")
+        val session = requireNotNull(store.session(run.id))
+        assertEquals(3 * 60, session.night.sleepSec)
+        assertEquals(1, session.night.awakeCount)
+        assertEquals(60, session.night.unknownSec)
+        assertEquals(2 * 60, session.night.latencySec)
+        assertEquals(phases, session.samples.map { it.phase })
+        tap("Longest stretch of rest")
+        waitFor("First rest")
+        ui.onNodeWithText("2 min · ", substring = true).assertExists()
+        ui.onNodeWithText("Each stretch starts with a quiet interval.", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun savingOnlySettlingTimeLeavesTheSleepEstimateBlank() {
+        val start = LocalDate.now().minusDays(401).at(0)
+        val run = Running(start, Preferences(delayMin = 10))
+        val settling = Sample(start, 120, Phase.PAUSED)
+        val result = Analysis.finish(run, start + 2 * MINUTE, listOf(settling), emptyList())
+        store.save(result)
+        open(run.id)
+        waitFor("Trends skip this entry because it has no sleep estimate.")
+        ui.onAllNodesWithText("Unmeasured").onFirst().assertExists()
+        ui.onNodeWithText("Tracking session").assertExists()
+        ui.onNodeWithText("Estimated sleep").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Explain sleep score").assertDoesNotExist()
+        ui.onNodeWithText("Efficiency").assertDoesNotExist()
+        ui.onNodeWithText("Awakenings").assertDoesNotExist()
+        ui.onNodeWithText("short of your goal.", substring = true).assertDoesNotExist()
+        assertEquals(result, store.session(run.id))
+    }
+
     @Test fun anEarlierNightAndExtraReadingsChangeTheMorningComparison() {
         val start = LocalDate.now().minusDays(380).at(0)
         for (i in 1..3) {

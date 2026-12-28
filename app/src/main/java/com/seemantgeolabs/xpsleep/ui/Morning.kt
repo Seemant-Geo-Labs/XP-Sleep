@@ -44,15 +44,14 @@ fun ReportSettings(vm: SleepModel, options: ReportOptions) {
 
 @Composable
 fun MorningSummary(n: Night, history: List<Night>) {
-    if (n.excluded) {
-        Gap()
-        Hint("Excluded from trends. You can change this when editing the entry.")
-        return
-    }
     if (!n.eligible) {
         Gap()
-        Hint(if (n.totalSec < 60) "Trends skip entries shorter than one minute."
-            else "Trends skip this entry because more than half the session is unmeasured.")
+        Hint(when {
+            n.excluded -> "Excluded from trends. You can change this when editing the entry."
+            n.totalSec < 60 -> "Trends skip entries shorter than one minute."
+            !n.hasSleepEstimate -> "Trends skip this entry because it has no sleep estimate."
+            else -> "Trends skip this entry because more than half the session is unmeasured."
+        })
         return
     }
     if (n.nap) return
@@ -70,7 +69,11 @@ fun MorningSummary(n: Night, history: List<Night>) {
         Gap(6)
         Hint(note.message())
     }
-    if (result == null) return
+    if (result != null) EarlierNights(result)
+}
+
+@Composable
+private fun EarlierNights(result: MorningComparison) {
     Gap()
     val difference = result.durationMin
     val message = when {
@@ -171,7 +174,7 @@ fun RestDetails(session: Session) {
         StatLine("End of last rest", atTime(n, requireNotNull(review.lastRest)))
         StatLine("Awake between stretches", secondsText(requireNotNull(review.awakeBetween)))
         if (review.paused > 0) StatLine("Paused or settling", secondsText(review.paused))
-        Hint("Rest starts with the first quiet interval. Awake periods, pauses and gaps interrupt a stretch. Only measured intervals add time.")
+        Hint("Each stretch starts with a quiet interval. Restless movement can continue it. After an awake period, a pause or a gap, the next quiet interval starts a new stretch.")
     }
 }
 

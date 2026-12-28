@@ -158,4 +158,17 @@ class AwakeDetectionTest {
             assertFalse(after.awake(run.copy(prefs = Preferences(timerOnly = true)), at, motion, unlock))
         }
     }
+
+    @Test fun motionAfterAnUnlockUsesTheSelectedSensitivityAndOnlyAContinuousTail() {
+        val rule = EndRule(afterWake = true)
+        val run = Running(at - 7 * HOUR, Preferences(endRule = rule, sensitivity = 100))
+        val unlock = at - 4 * MINUTE
+        val active = history.map { it.copy(phase = Phase.AWAKE, awakeCause = AwakeCause.UNLOCK, movement = 13) }
+        assertTrue(rule.awake(run, at, active, unlock))
+        assertFalse(rule.awake(run, at, active.map { it.copy(movement = 12) }, unlock))
+        assertFalse(rule.awake(run.copy(prefs = run.prefs.copy(sensitivity = 1)), at, active, unlock))
+        val quiet = raw.copy(at = unlock, seconds = 60, phase = Phase.QUIET)
+        assertTrue(rule.awake(run, at, listOf(quiet) + active, unlock))
+        assertFalse(rule.awake(run, at, emptyList(), unlock))
+    }
 }

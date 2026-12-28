@@ -2,8 +2,9 @@ package com.seemantgeolabs.xpsleep.core
 
 import java.time.LocalDate
 
-/** Keep very short tests and mostly unmeasured sessions in the journal only. */
-val Night.eligible get() = !excluded && totalSec >= 60 && unknownSec <= totalSec / 2
+/** A short test, an unconfirmed timer or a session without enough readings stays in the journal only. */
+internal val Night.enoughData get() = totalSec >= 60 && unknownSec <= totalSec / 2 && hasSleepEstimate
+val Night.eligible get() = !excluded && enoughData
 
 /** Adjacent splits share a boundary, never a second of sleep. */
 fun Night.overlaps(other: Night) = id != other.id && start < other.end && end > other.start

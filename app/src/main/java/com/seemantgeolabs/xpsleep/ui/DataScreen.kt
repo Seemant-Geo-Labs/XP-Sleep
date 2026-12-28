@@ -206,6 +206,12 @@ private fun ImportEntries(review: ImportReview) {
     val recordings = remember(plan, options.replaceMatches) { plan.pending(options).sumOf { it.clipCount } }
     if (recordings > 0) Toggle("Import ${quantity(recordings, "audio clip")}", options.audio,
         "Retention starts on import. Starred clips stay until you delete them.", onChange = review::audio)
+    val adjusted = remember(plan, options.replaceMatches) { plan.pending(options).count { it.importedAdjustmentApplied } }
+    if (adjusted > 0) {
+        Gap()
+        Hint("Sleep time excludes settling, pauses and awake time in ${quantity(adjusted, "entry", "entries")} " +
+            "based on the Sleep as Android adjustment.")
+    }
 }
 
 private fun replacementText(current: List<Alarm>, saved: List<Alarm>): String {

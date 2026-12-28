@@ -7,7 +7,6 @@ import java.io.PushbackReader
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.roundToInt
 
 object SleepCsv {
     const val SLEEP_EXPORT = "Sleep as Android CSV"
@@ -30,7 +29,8 @@ object SleepCsv {
         writer.write(columns.joinToString(",") + ",hrv_rmssd_ms,light_lux," +
             "alarm_rings,snooze_count,snooze_requested_minutes,first_alarm_early_seconds," +
             "quiet_hrv_first_start_ms,quiet_hrv_first_rmssd_ms,quiet_hrv_last_end_ms,quiet_hrv_last_rmssd_ms," +
-            "imported_scheduled_at_ms,imported_length_adjustment,tags_json,rated_zero,excluded_from_trends\r\n")
+            "imported_scheduled_at_ms,imported_length_adjustment,imported_adjustment_applied,tags_json," +
+            "has_sleep_estimate,rated_zero,excluded_from_trends\r\n")
         for (n in nights) {
             val tags = n.tags.joinToString(", ")
             val exact = if (parseTags(tags) != n.tags) json.encodeToString(n.tags) else null
@@ -43,7 +43,7 @@ object SleepCsv {
                 n.wakeHistory?.rings, n.wakeHistory?.snoozes, n.wakeHistory?.requestedMin,
                 n.wakeHistory?.firstEarlySec, n.quietHrv?.firstAt, n.quietHrv?.firstMs,
                 n.quietHrv?.lastEnd, n.quietHrv?.lastMs, n.importedScheduledAt, n.importedLengthAdjustment,
-                exact, n.ratedZero, n.excluded,
+                n.importedAdjustmentApplied, exact, n.hasSleepEstimate, n.ratedZero, n.excluded,
             )
             writer.write(row.joinToString(",") { "\"${it?.toString().orEmpty().replace("\"", "\"\"")}\"" })
             writer.write("\r\n")
@@ -134,7 +134,10 @@ object SleepCsv {
             quietHrv = hrvSummary(fields),
             importedScheduledAt = fields["imported_scheduled_at_ms"]?.takeIf { it.isNotBlank() }?.toLong(),
             importedLengthAdjustment = fields["imported_length_adjustment"]?.takeIf { it.isNotBlank() }?.toDouble(),
-        ))
+            importedAdjustmentApplied = fields["imported_adjustment_applied"]?.toBooleanStrict() ?: false,
+        )).also { session ->
+            fields["has_sleep_estimate"]?.let { require(it.toBooleanStrict() == session.night.hasSleepEstimate) }
+        }
     }
 
     /** A spreadsheet edit to the visible tag column takes priority over the optional exact spelling. */
@@ -180,17 +183,18 @@ object SleepCsv {
         val hours = positive("hours")?.takeIf { it <= 48 }
         val end = dates.end(start, field("to"), hours)
         require(end - start in 1000..MAX_NIGHT)
-        val length = ((end - start) / 1000).toInt()
+        val adjustment = field("lenadjust")
+        val duration = ExportDuration(((end - start) / 1000).toInt(), hours, adjustment)
         val note = field("comment")
         val tags = hashtags(note)
         val night = Night(
             start = start, end = end, id = "saa-$start", zone = zone.id, source = Source.SLEEP_AS_ANDROID,
-            nap = tags.any { it.equals("nap", true) }, sleepSec = (hours?.times(3600)?.roundToInt() ?: length).coerceIn(0, length),
+            nap = tags.any { it.equals("nap", true) }, sleepSec = duration.sleepSec,
             tags = tags, note = note,
             importedCycles = positive("cycles")?.toInt(), importedDeep = positive("deepsleep"),
             importedSnore = positive("snore"), importedNoise = positive("noise"),
             importedScheduledAt = dates.scheduled(field("sched"), end),
-            importedLengthAdjustment = field("lenadjust").decimal(),
+            importedLengthAdjustment = adjustment.decimal(), importedAdjustmentApplied = duration.adjusted,
         ).rated(positive("rating"))
         return importedSession(night, samples(night, header, data, noise), events(night, header, data))
     }
@@ -204,6 +208,7 @@ object SleepCsv {
             if (seconds < 1 || seconds > 86400) return@mapIndexedNotNull null
             val value = data.getOrNull(index)?.decimal()?.takeIf { it >= 0 }
             val level = noise?.getOrNull(index)?.decimal()?.takeIf { it >= 0 }
+            if (value == null && level == null) return@mapIndexedNotNull null
             Sample(night.start + t * 1000, seconds, Phase.UNKNOWN, importedMotion = value, importedNoise = level)
         }
     }

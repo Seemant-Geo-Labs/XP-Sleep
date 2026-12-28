@@ -100,6 +100,38 @@ class InsightsTest {
         assertNull(TrendSeries(opposed, TrendMetric.WAKE).average)
     }
 
+    @Test fun scatteredShiftsCannotProduceDifferentTypicalTimesInTheSummaryAndChart() {
+        val ordinary = night(-1)
+        val changing = Trends(listOf(ordinary, night(0, waking = 781)), 480, 2, sunday)
+        assertNull(TrendSeries(changing, TrendMetric.BED).average)
+        assertNull(changing.bedtime)
+        assertNull(changing.wake)
+        assertNull(changing.midpoint)
+        assertNull(changing.variationMin)
+        assertNull(changing.rhythm.freeMidpoint)
+        val edge = Trends(listOf(ordinary, night(0, waking = 780)), 480, 2, sunday)
+        assertEquals(120, edge.bedtime)
+        assertEquals(600, edge.wake)
+        assertEquals(360, edge.midpoint)
+        assertEquals(180, edge.variationMin)
+        assertEquals(360, edge.rhythm.freeMidpoint)
+        assertEquals(600.0, TrendSeries(edge, TrendMetric.WAKE).average)
+    }
+
+    @Test fun aScatteredWorkweekDoesNotProduceSocialJetLagOrAnAdjustedFreeDayTime() {
+        val week = (-6..0).map { night(it, waking = if (it == -5 || it == -3) 970 else 420) }
+        val trends = Trends(week, 480, 7, sunday)
+        assertEquals(180, trends.rhythm.freeMidpoint)
+        assertNull(trends.rhythm.workMidpoint)
+        assertNull(trends.rhythm.correctedMidpoint)
+        assertNull(trends.jetLag)
+        val morning = requireNotNull(JournalDays(week).morning(week.last()))
+        assertNull(morning.bedShiftMin)
+        assertNull(morning.wakeShiftMin)
+        assertEquals(6, morning.count)
+        assertEquals(0, morning.durationMin)
+    }
+
     @Test fun allSeriesKeepMissingDataDistinctFromZero() {
         val first = night(-2).copy(noiseDb = -60, snoreSec = 0, awakeCount = 0, rating = 4.0)
         val third = night(0).copy(noiseDb = -30, snoreSec = 300, rating = 3.5)

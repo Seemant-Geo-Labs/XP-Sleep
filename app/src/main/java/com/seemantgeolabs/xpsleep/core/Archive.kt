@@ -48,7 +48,7 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
         private set
 
     internal fun stage(item: Session) {
-        val record = item.checked()
+        val record = item.checked().withRestEvidence()
         val n = record.night
         if (n.id in ids || n.start in starts) {
             require(info == null) { "Repeated sleep record in the backup." }

@@ -74,6 +74,10 @@ class TrendComparisonFlowTest : TrackingFixture() {
             store.save(Session(Night(wake - 7 * HOUR, wake)))
         }
         period()
+        waitFor("Some times vary too much to show an average. Check individual nights in Sleep windows.")
+        ui.onNodeWithText("Typical wake time").assertDoesNotExist()
+        ui.onNodeWithText("Typical bedtime").assertDoesNotExist()
+        ui.onNodeWithText("Midpoint of rest").assertDoesNotExist()
         tap("90 days")
         tap("30-day average")
         waitFor("30-day average: Needs 15 days with readings.")

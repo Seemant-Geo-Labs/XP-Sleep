@@ -46,7 +46,7 @@ private fun fingerprint(text: String) = MessageDigest.getInstance("SHA-256").dig
 
 /** The version lets Android retain a draft without putting the original timeline into saved state. */
 internal class LoadedEntry(text: String) {
-    val session = json.decodeFromString<Session>(text)
+    val session = json.decodeFromString<Session>(text).withRestEvidence()
     val version: ByteArray = fingerprint(text)
 }
 
@@ -90,7 +90,7 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
     @Synchronized fun open(): Library {
         if (!mutable.value.ready) {
             val state = trackingState()
-            mutable.value = state.copy(ready = true, history = history())
+            mutable.value = state.copy(ready = true, history = initialHistory())
             context.cacheDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("import-") }
                 ?.forEach { it.deleteRecursively() }
             prune(state.prefs.clipDays, orphans = true)
@@ -104,6 +104,23 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         buildList {
             while (cursor.moveToNext()) add(json.decodeFromString<Night>(cursor.getString(0)))
         }.sortedByDescending { it.end }
+    }
+
+    /** Repair only the summary index once. Leave the original timeline and recordings untouched. */
+    private fun initialHistory(): List<Night> {
+        val entries = history()
+        if (value("restEvidence") != null) return entries
+        return writableDatabase.transaction {
+            val updated = entries.map { night ->
+                if (!night.needsEvidenceCheck) return@map night
+                if (requireNotNull(session(night.id)).night.awakeCount != null) return@map night
+                val verified = night.copy(awakeCount = null)
+                execSQL("UPDATE nights SET summary=? WHERE id=?", arrayOf(json.encodeToString(verified), night.id))
+                verified
+            }
+            put("restEvidence", "1")
+            updated
+        }
     }
 
     private fun refresh() {
@@ -121,7 +138,7 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         return updated
     }
 
-    fun session(id: String): Session? = text(id)?.let { json.decodeFromString<Session>(it) }
+    fun session(id: String): Session? = text(id)?.let { json.decodeFromString<Session>(it).withRestEvidence() }
 
     internal fun entry(id: String): LoadedEntry? = text(id)?.let(::LoadedEntry)
 
@@ -137,7 +154,7 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
     }
 
     private fun insert(record: Session, replace: Boolean) {
-        val night = record.checked().night
+        val night = record.checked().withRestEvidence().night
         val packed = ByteArrayOutputStream()
         GZIPOutputStream(packed).use { it.write(record.encodedRecord()) }
         val values = ContentValues().apply {

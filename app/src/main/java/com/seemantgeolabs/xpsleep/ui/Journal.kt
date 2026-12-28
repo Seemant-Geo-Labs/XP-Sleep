@@ -189,7 +189,7 @@ private fun JournalDetails(n: Night) {
 
 fun Night.durationLabel() = when {
     pendingTimer -> "Timer · ${secondsText(totalSec)}"
-    unknownSec == totalSec -> "No estimate"
+    !hasSleepEstimate -> "No estimate"
     else -> secondsText(sleepSec)
 }
 

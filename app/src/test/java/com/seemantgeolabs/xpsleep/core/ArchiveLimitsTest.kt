@@ -60,6 +60,20 @@ class ArchiveLimitsTest {
         invalid { files.include(1) }
     }
 
+    @Test fun emptyFilesAndSummaryHeadersAloneCannotCreateAnEmptyRestore() {
+        rejected(zip())
+        rejected(zip("sleep-export.csv" to byteArrayOf()))
+        val summary = ByteArrayOutputStream()
+        SleepCsv.write(emptyList(), summary)
+        rejected(summary.toByteArray())
+        val out = ByteArrayOutputStream()
+        Archive.write(out.buffered(), info.copy(records = 0), emptySequence()) { error("No audio expected") }
+        Archive.prepare(out.toByteArray().inputStream().buffered(), cache, requireZip = true).use {
+            assertTrue(it.nights.isEmpty())
+            assertEquals(info.copy(records = 0), it.info)
+        }
+    }
+
     @Test fun onlyRegularAlarmsCanEnterABackupAndTheManifestHasABoundedSize() {
         val alarms = List(300) { Alarm(id = "alarm$it", days = 127) }
         info.copy(records = Archive.MAX_RECORDS, alarms = alarms).checked()
@@ -105,11 +119,13 @@ class ArchiveLimitsTest {
         val two = "manifest.json" to json.encodeToString(info.copy(records = 2)).toByteArray()
         rejected(zip(two, record, "records/other.json" to same.encodedRecord()))
         val audio = single.copy(night = single.night.copy(clipCount = 1), events = listOf(Event(2000, EventType.NOISE, clip = "a")))
-        val other = audio.copy(night = audio.night.copy(id = "other", start = 1500))
+        val other = audio.copy(night = audio.night.copy(id = "other", start = 1500, end = 61_500)).checked()
         val first = record.first to audio.encodedRecord()
         rejected(zip(two, first, "records/other.json" to other.encodedRecord()))
         rejected(zip(manifest, first))
         rejected(zip(manifest, record, "clips/invalid name.wav" to ByteArray(80)))
+        rejected(zip(manifest, record, "clips/a" to ByteArray(80)))
+        rejected(zip(manifest, record, "records/empty/" to single.encodedRecord()))
         val plain = "manifest.json" to json.encodeToString(info.copy(audio = false)).toByteArray()
         rejected(zip(plain, first, "clips/a.wav" to ByteArray(80)))
         Wav.save(clip, ShortArray(100))

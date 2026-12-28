@@ -70,7 +70,7 @@ class SensorTimeline(private val session: Session) {
         val sample = samples.readingAt(at)?.let(samples::get) ?: return "No saved interval"
         return when {
             sample.estimatedPhase != null -> {
-                val label = if (sample.asleep) "Asleep" else "Awake"
+                val label = if (sample.quiet) "Asleep" else "Awake"
                 "$label · adjusted by hand"
             }
             sample.awakeCause != null -> "Awake · ${sample.awakeCause.label}"

@@ -54,6 +54,12 @@ class EchoContinuityTest {
         }
     }
 
+    @Test fun aCycleLongerThanTenSecondsDoesNotCountAsTheSlowestSupportedRate() {
+        val slow = DoubleArray(frames) { 1500 + 20 * sin(2 * PI * 5.5 * it / (60 * hz)) }
+        assertNull(respiration(slow, hz))
+        assertEquals(6, respiration(signal(6), hz))
+    }
+
     @Test fun quickVibrationsCannotAppearAsTheirSlowerHarmonics() {
         for (rate in listOf(31, 32, 80, 95, 130, 162, 250, 370, 500, 630, 737, 738, 739, 740)) {
             assertNull("$rate cycles per minute", respiration(signal(rate), hz))

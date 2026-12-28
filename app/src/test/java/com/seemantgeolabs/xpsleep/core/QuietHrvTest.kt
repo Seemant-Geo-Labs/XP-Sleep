@@ -27,6 +27,7 @@ class QuietHrvTest {
         val near = first + windows(ten - 5 * MINUTE, 0)
         assertEquals(QuietHrv(start, 47, ten, 0), near.quietHrv(start, ten + 800))
         assertEquals(-47, near.quietHrv(start, ten)?.changeMs)
+        assertNull((first + last).quietHrv(start, end - 1))
         assertNull(near.quietHrv(start, ten - 1))
         assertNull(near.quietHrv(start, end))
         assertNull((windows(late - 5 * MINUTE, 1) + last).quietHrv(start, end))
@@ -43,7 +44,7 @@ class QuietHrvTest {
                 original.copy(phase = Phase.AWAKE), original.copy(phase = Phase.PAUSED),
                 original.copy(phase = Phase.UNKNOWN), original.copy(phase = Phase.MOVING),
                 original.copy(estimatedPhase = Phase.MOVING), original.copy(estimatedPhase = Phase.AWAKE),
-                original.copy(seconds = 29), original.copy(rmssd = null), original.copy(seconds = 61)
+                original.copy(seconds = 0), original.copy(seconds = 29), original.copy(rmssd = null), original.copy(seconds = 61)
             )
             for (changed in interruptions) {
                 samples[i] = changed
@@ -51,7 +52,21 @@ class QuietHrvTest {
             }
             samples[i] = original.copy(estimatedPhase = Phase.STILL)
             assertEquals(summary, samples.quietHrv(start, end))
+            samples[i] = original.copy(estimatedPhase = Phase.QUIET)
+            assertEquals(summary, samples.quietHrv(start, end))
         }
+    }
+
+    @Test fun shortReadingsContributeTheirOwnDurationAndCannotCrossTheMidpoint() {
+        val sixty = List(5) { Sample(start + it * MINUTE, 60, Phase.STILL, rmssd = 0) }
+        val ones = List(300) { Sample(late + it * 1000, 1, Phase.QUIET, rmssd = 5000) }
+        val result = requireNotNull((sixty + ones).quietHrv(start, end))
+        assertEquals(QuietHrv(start, 0, end, 5000), result)
+        result.checkBounds(start, end)
+        val middle = start + 4 * HOUR
+        assertNull((windows(middle - 5 * MINUTE + 1, 10) + last).quietHrv(start, end))
+        assertNull((first + windows(middle - 1, 10)).quietHrv(start, end))
+        assertEquals(10, (first + windows(middle, 10)).quietHrv(start, end)?.lastMs)
     }
 
     @Test fun windowsRestartAfterAGapAndAverageOnlyTheSecondsInsideEachWindow() {

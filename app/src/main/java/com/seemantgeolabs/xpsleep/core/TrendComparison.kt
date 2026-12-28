@@ -8,9 +8,7 @@ data class PeriodMean(val count: Int, val value: Double)
 internal fun TrendMetric.meanOf(values: List<Double>, minimum: Int): PeriodMean? {
     if (values.size < minimum) return null
     if (!clock) return PeriodMean(values.size, values.average())
-    val times = values.map(Double::roundToInt)
-    val center = Trends.clockMean(times) ?: return null
-    if (times.map { Trends.distance(center, it) }.average() > 180) return null
+    val center = Trends.clockMean(values.map(Double::roundToInt)) ?: return null
     return PeriodMean(values.size, center.toDouble())
 }
 

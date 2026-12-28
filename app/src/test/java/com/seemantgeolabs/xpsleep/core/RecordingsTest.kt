@@ -60,8 +60,12 @@ class RecordingsTest {
         assertEquals(1, page.unreadable)
         assertEquals(12, page.clips.size)
         assertTrue(page.clips.all { it.night == b.night })
-        assertThrows(IllegalArgumentException::class.java) {
-            runBlocking { RecordingFilter().page(history, -1, read::get) }
+        val limit = Archive.MAX_RECORDS * MAX_CLIPS / RecordingPage.SIZE
+        assertEquals(RecordingPage(emptyList(), false, 0), RecordingFilter().page(history, limit) { error("Skipped") })
+        for (invalid in listOf(-1, limit + 1, Int.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { RecordingFilter().page(history, invalid, read::get) }
+            }
         }
         val job = launch {
             RecordingFilter(type = EventType.TALK).page(history, 0) {

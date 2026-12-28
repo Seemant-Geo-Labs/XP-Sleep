@@ -169,7 +169,10 @@ fun TrendChart(trends: Trends, filter: @Composable () -> Unit, open: (String) ->
     val pair = remember(series, other) {
         other?.takeIf { it in choices && it != metric }?.let { TrendPair(series, TrendSeries(trends, it)) }
     }
-    var focus by rememberSaveable(trends.until, trends.days, trends.tag) { mutableIntStateOf(series.latest) }
+    // Reuse the saved cursor only if the calendar still groups the same dates after a trip to Settings.
+    var focus by key(trends.until, trends.days, trends.tag, trends.sleepDay) {
+        rememberSaveable { mutableIntStateOf(series.latest) }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             MetricPicker(metric, choices) { next ->
@@ -181,7 +184,7 @@ fun TrendChart(trends: Trends, filter: @Composable () -> Unit, open: (String) ->
         filter()
     }
     val i = focus.coerceIn(trends.calendar.indices)
-    val averageDays = AveragePicker(trends.days)
+    val averageDays = chooseAverageWindow(trends.days)
     ChartCanvas(series, i, palette.primary, pair != null, averageDays) { focus = it }
     if (choices.size > 1) {
         ComparisonMenu("Compare trends", choices - metric, pair?.second?.metric, TrendMetric::label) { other = it }
@@ -203,7 +206,7 @@ private fun SelectedDay(series: TrendSeries, pair: TrendPair?, i: Int, seek: (In
     val detail = if (pair == null) {
         StatLine(date, value, palette.tertiary)
         "$date: $value"
-    } else PairedReadings(pair, i, date, value, seek)
+    } else showPairedReadings(pair, i, date, value, seek)
     if (days.size > 1) Slider(i.toFloat(), { seek(it.roundToInt()) }, valueRange = 0f..days.lastIndex.toFloat(),
         steps = if (days.size <= 91) days.size - 2 else 0,
         modifier = Modifier.semantics { contentDescription = "Sleep day"; stateDescription = detail })

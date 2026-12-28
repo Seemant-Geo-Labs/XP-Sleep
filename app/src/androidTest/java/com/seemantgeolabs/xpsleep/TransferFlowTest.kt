@@ -63,6 +63,26 @@ class TransferFlowTest : TrackingFixture() {
         waitFor("Review import")
     }
 
+    @Test fun reviewAndReportExplainTheSourceAdjustmentBeforeAndAfterImport() {
+        val at = morning - HOUR
+        val id = "saa-$at"
+        val csv = File(folder, "sleep-export.csv")
+        csv.writeText("Id,Tz,From,To,Hours,LenAdjust,Comment\n$at,UTC,,$morning,1.000,-12,Private fixture")
+        perform { prepare(Uri.fromFile(csv)) }
+        waitFor("Review import")
+        ui.onNodeWithText("Sleep time excludes settling, pauses and awake time in 1 entry " +
+            "based on the Sleep as Android adjustment.").assertExists()
+        assertNull(store.session(id))
+        perform { applyImport() }
+        val saved = requireNotNull(store.session(id))
+        assertEquals(48 * 60, saved.night.sleepSec)
+        assertEquals(60 * 60, saved.night.totalSec)
+        perform { report(id) }
+        waitFor("Time deducted from sleep")
+        ui.onNodeWithText("12 min").assertExists()
+        ui.onNodeWithText("Original LenAdjust value").assertDoesNotExist()
+    }
+
     @Test fun bulkDeletionNeedsNewConsentAfterTheJournalChangesOrTheScreenIsRecreated() {
         store.save(original)
         tap("Delete sleep history")

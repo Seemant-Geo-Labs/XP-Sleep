@@ -36,10 +36,36 @@ class SleepExportTest {
 
     @Test fun periodEndLabelsAndInconsistentLabelsKeepAllSamples() {
         assertEquals(listOf(60, 360, 180), record("23:59,00:05,00:08").samples.map { it.seconds })
+        assertEquals(listOf(200, 200, 200), record("23:58,00:05,00:08").samples.map { it.seconds })
         for (invalid in listOf("14:00,14:20", "00:00,00:00", "99:00,24:00", "00:02,00:01")) {
             assertEquals(listOf(300, 300), record(invalid).samples.map { it.seconds })
         }
         assertEquals(listOf(55, 545), record("23:58:00,23:58:55").samples.map { it.seconds })
+    }
+
+    @Test fun onlyWholeSecondsWithinTheSupportedIntervalLengthArePlotted() {
+        val single = record("23:58", seconds = 1)
+        assertEquals(1, single.samples.single().seconds)
+        assertEquals(86_400, record("23:58", seconds = 86_400).samples.single().seconds)
+        assertTrue(record("23:58", seconds = 86_401).samples.isEmpty())
+        val short = record("23:58,23:59,00:00", seconds = 2)
+        assertEquals(listOf(2.25, 3.25), short.samples.map { it.importedMotion })
+        assertEquals(listOf(1, 1), short.samples.map { it.seconds })
+    }
+
+    @Test fun readingsShareAFilterOnlyWhenThereAreOtherEventsToReview() {
+        val at = start + MINUTE
+        val entry = record("", "PAUSE:$at", "HR:$start:60", "REM_OTHER:$at", "HR:$at:55", "HR:$at:0")
+        val index = EventIndex(entry.events.reversed())
+        val readings = index.forFilter("Imported readings")
+        val others = index.forFilter("Other events")
+        assertEquals(listOf("HR:$start:60", "HR:$at:55"), readings.map { it.note })
+        assertEquals(setOf("PAUSE:$at", "REM_OTHER:$at", "HR:$at:0"), others.map { it.note }.toSet())
+        assertEquals(EventType.PAUSE.label, others.first { it.type == EventType.PAUSE }.importedLabel())
+        assertTrue(others.importedStages().isEmpty())
+        for (events in listOf(others, readings)) {
+            assertEquals(listOf("All"), EventIndex(events).choices)
+        }
     }
 
     @Test fun heartOxygenAndBreathEventsAreAggregatedWithoutFillingMissingPeriods() {
@@ -71,6 +97,93 @@ class SleepExportTest {
         assertEquals(15, session.samples.last().breaths)
         assertTrue(session.samples.all { it.activity == null && it.phase == Phase.UNKNOWN })
         assertTrue(record().samples.isEmpty())
+    }
+
+    @Test fun readingsBeforeTheFirstMotionBinKeepTheirTimesAndLeaveGapsOnTheChart() {
+        val session = record("00:03,00:06",
+            "HR:${start + 5 * MINUTE}:70", "SPO2:${start + MINUTE + 100}:96",
+            "HR:${start + MINUTE + 900}:60", "HR:${start + MINUTE + 100}:64",
+            "RR:${start + 299_999}:14", "HR:${start + 600_000}:66")
+        val samples = session.samples
+        assertEquals(listOf(60L, 299L, 300L, 480L), samples.map { (it.at - start) / 1000 })
+        assertEquals(listOf(1, 1, 180, 120), samples.map { it.seconds })
+        assertEquals(listOf(null, null, 1.25, 2.25), samples.map { it.importedMotion })
+        assertEquals(listOf(62, null, 70, 66), samples.map { it.bpm })
+        assertEquals(listOf(96, null, null, null), samples.map { it.oxygen })
+        assertEquals(listOf(null, 14, null, null), samples.map { it.breaths })
+        assertEquals(65, session.night.avgBpm)
+        assertEquals(6, session.events.size)
+        assertTrue(samples.all { it.phase == Phase.UNKNOWN })
+        val report = SensorReport(session)
+        assertEquals(298, report.gapSec)
+        assertNull(report.indexAt(start + 61_000))
+        assertEquals(1, report.indexAt(start + 299_999))
+        assertEquals(2, report.indexAt(start + 300_000))
+        assertEquals(1, report.trace(SignalMetric.OXYGEN).shared(report.trace(SignalMetric.HEART)))
+        assertEquals(0, report.trace(SignalMetric.OXYGEN).shared(report.trace(SignalMetric.IMPORT_MOTION)))
+    }
+
+    @Test fun readingsInsideAndAfterAGapAreNeverAssignedToAnEarlierMotionBin() {
+        val night = Night(start, start + 90_900, source = Source.SLEEP_AS_ANDROID)
+        val motion = listOf(Sample(start, 15, Phase.UNKNOWN, importedMotion = 3.0),
+            Sample(start + 40_000, 15, Phase.UNKNOWN, importedMotion = 2.0))
+        val events = listOf(15_000L, 39_999L, 40_000L, 55_000L, 89_800L, 90_900L).mapIndexed { index, offset ->
+            val at = start + offset
+            Event(at, EventType.IMPORT, "HR:$at:${60 + index * 2}")
+        }
+        val session = importedSession(night, motion, events).checked()
+        assertEquals(listOf(0L, 15L, 39L, 40L, 55L, 89L), session.samples.map { (it.at - start) / 1000 })
+        assertEquals(listOf(null, 60, 62, 64, 66, 69), session.samples.map { it.bpm })
+        assertEquals(listOf(15, 1, 1, 15, 1, 1), session.samples.map { it.seconds })
+        assertEquals(events, session.events)
+        assertEquals(65, session.night.avgBpm)
+        assertEquals(56, SensorReport(session).gapSec)
+    }
+
+    @Test fun emptySourceColumnsDoNotTurnOneHeartReadingIntoSeveralMinutesOfCoverage() {
+        val at = start + 153_400
+        val csv = "Id,Tz,From,To,23:58,00:00,00:02,00:04,00:06,Event\r\n" +
+            "$start,UTC,,${start + 10 * MINUTE},0,,-1,NaN,3.0,HR:$at:72\r\n" +
+            ",,,,1,,-1,0,2.0,\r\n"
+        val item = read(csv).single()
+        val report = SensorReport(item)
+        assertEquals(listOf(0L, 153L, 360L, 480L), item.samples.map { (it.at - start) / 1000 })
+        assertEquals(listOf(120, 1, 120, 120), item.samples.map { it.seconds })
+        assertEquals(listOf(0.0, null, null, 3.0), item.samples.map { it.importedMotion })
+        assertEquals(listOf(1.0, null, 0.0, 2.0), item.samples.map { it.importedNoise })
+        assertEquals(72, item.samples[1].bpm)
+        assertEquals(at, item.events.single().at)
+        assertEquals(239, report.gapSec)
+        assertNull(report.indexAt(start + 120_000))
+        assertNull(report.indexAt(start + 154_000))
+        assertNull(report.indexAt(start + 359_999))
+        assertEquals(0, report.trace(SignalMetric.HEART).shared(report.trace(SignalMetric.IMPORT_NOISE)))
+    }
+
+    @Test fun validVitalLimitsAreInclusiveAndOutOfRangeValuesStayAsEventsOnly() {
+        for (kind in Vital.entries) {
+            val low = kind.range.first
+            val high = kind.range.last
+            fun event(value: String) = Event(start, EventType.IMPORT, "${kind.name.lowercase()}:$start:$value")
+            assertEquals(Observation(start, kind, low), event("$low").observation())
+            assertEquals(Observation(start, kind, high), event("$high").observation())
+            assertEquals(Observation(start, kind, low + 1), event("$low,5").observation())
+            for (value in listOf("${low - 0.1}", "${high + 0.1}", "Infinity", "NaN", "", "4:2")) {
+                assertNull(event(value).observation())
+            }
+        }
+    }
+
+    @Test fun aStageRequiresAMatchingPairAndAtLeastOneWholeSecond() {
+        fun mark(offset: Long, label: String) = Event(start + offset, EventType.IMPORT, "$label:${start + offset}")
+        val events = listOf(mark(0, "LIGHT_START"), mark(999, "LIGHT_END"), mark(1800, "LIGHT_END"),
+            mark(2000, "DEEP_START"), mark(2100, "REM_START"), mark(3000, "DEEP_END"), mark(3100, "REM_END"))
+        assertEquals(listOf(StageInterval(ImportedStage.REM, start + 2100, start + 3100)), events.reversed().importedStages())
+        assertEquals("REM ended", events.last().importedLabel())
+        for ((name, label) in listOf("ALARM_EARLIEST" to "Wake window opened",
+            "ALARM_LATEST" to "Scheduled alarm time", "ALARM_DISMISS" to "Alarm dismissed")) {
+            assertEquals(label, mark(0, name).importedLabel())
+        }
     }
 
     @Test fun annotationsCannotBecomeImportedSensorOrStageData() {

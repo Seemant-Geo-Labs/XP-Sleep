@@ -121,6 +121,21 @@ class TimelineTest {
         illegal { Timeline.split(first.copy(night = first.night.copy(source = Source.MANUAL)), 2) }
     }
 
+    @Test fun aSplitNeedsOneWholeSecondOnBothSidesAndJoinsKeepEitherExclusion() {
+        val tiny = listOf(Sample(start, 1, Phase.QUIET), Sample(start + 1000, 1, Phase.AWAKE))
+        val saved = Analysis.finish(run, start + 2000, tiny, emptyList())
+        val (a, b) = Timeline.split(saved, 1)
+        assertEquals(1, a.night.totalSec)
+        assertEquals(1, b.night.totalSec)
+        val short = Analysis.finish(run, start + 1999, tiny, emptyList())
+        illegal { Timeline.split(short, 1) }
+        assertTrue(Timeline.merge(a.copy(night = a.night.copy(excluded = true)), b).night.excluded)
+        assertTrue(Timeline.merge(a, b.copy(night = b.night.copy(excluded = true))).night.excluded)
+        assertFalse(Timeline.compatible(a.night.copy(source = Source.MANUAL), b.night))
+        val before = Sample(start - 1000, 1, Phase.QUIET)
+        assertEquals(saved, Analysis.finish(run, start + 2000, listOf(before) + tiny, emptyList()))
+    }
+
     @Test fun trimHandlesBothEdgesAndTheEndOfAnInterruptedSession() {
         val trimmed = Analysis.trim(session, start + 90_000, start + 3 * MINUTE + 30_000)
         assertEquals(listOf(30, 60, 30), trimmed.samples.map { it.seconds })

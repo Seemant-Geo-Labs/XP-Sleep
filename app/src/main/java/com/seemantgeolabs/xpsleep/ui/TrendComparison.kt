@@ -2,6 +2,7 @@ package com.seemantgeolabs.xpsleep.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -9,13 +10,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.seemantgeolabs.xpsleep.core.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-internal fun PairedReadings(pair: TrendPair, i: Int, date: String, value: String, seek: (Int) -> Unit): String {
+internal fun showPairedReadings(pair: TrendPair, i: Int, date: String, value: String, seek: (Int) -> Unit): String {
     val previous = pair.earlier(i)
     val next = pair.later(i)
     val first = pair.first.metric
@@ -44,7 +44,7 @@ internal fun PairedMeans(pair: TrendPair) {
     Hint("The charts share dates. Each has its own scale and uses all its readings.")
     if (pair.count < 2) return
     Gap(8)
-    Fold(Icons.Rounded.CompareArrows, "Same-day averages", "Only the ${pair.count} days with both readings") {
+    Fold(Icons.AutoMirrored.Rounded.CompareArrows, "Same-day averages", "Only the ${pair.count} days with both readings") {
         val first = pair.first.metric
         val second = pair.second.metric
         StatLine(first.label, pair.primary?.let { first.format(it.value) } ?: "Times vary", palette.primary)

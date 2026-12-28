@@ -100,16 +100,30 @@ class SensorTimelineTest {
         assertNull(timeline.step(second, true))
     }
 
+    @Test fun anOutOfRangeMarkerCannotExtendTheChartOrBeSaved() {
+        val markers = listOf(Event(start - 1, EventType.WAKE), Event(start, EventType.ALARM))
+        val raw = Session(night, events = markers)
+        invalid { raw.checked() }
+        val plotted = SensorTimeline(raw)
+        assertEquals(listOf(start), plotted.times)
+        assertNull(plotted.eventAt(start - 1))
+        assertEquals("Alarm", plotted.eventAt(start))
+    }
+
     @Test fun importedStagesNeedMatchedBoundariesAndVitalSamplesStayOnThePlot() {
         val imported = night.copy(source = Source.SLEEP_AS_ANDROID)
         fun event(offset: Long, name: String, value: String = "") =
             Event(start + offset, EventType.IMPORT, "$name:${start + offset}$value")
         val items = listOf(event(0, "LIGHT_START"), event(1000, "HR", ":64"), event(2000, "LIGHT_END"),
-            event(3000, "REM_START"), event(4000, "SOMETHING_ELSE"))
+            event(3000, "REM_START"), event(4000, "SOMETHING_ELSE"), event(5000, "REM_END"))
         val timeline = SensorTimeline(Session(imported, events = items))
+        assertEquals("Imported stage · Light", timeline.activityAt(start))
         assertEquals("Imported stage · Light", timeline.activityAt(start + 1999))
         assertNull(timeline.activityAt(start + 2000))
-        assertNull(timeline.activityAt(start + 3001))
+        assertNull(timeline.activityAt(start + 2999))
+        assertEquals("Imported stage · REM", timeline.activityAt(start + 3000))
+        val incomplete = SensorTimeline(Session(imported, events = items.dropLast(1)))
+        assertNull(incomplete.activityAt(start + 3001))
         assertEquals("Light started", timeline.eventAt(start))
         assertEquals(start + 2000, timeline.step(start, true))
         assertEquals("Light ended", timeline.eventAt(start + 2000))

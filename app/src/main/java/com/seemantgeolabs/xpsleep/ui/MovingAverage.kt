@@ -11,7 +11,7 @@ import com.seemantgeolabs.xpsleep.core.MovingAverage
 import com.seemantgeolabs.xpsleep.core.TrendSeries
 
 @Composable
-internal fun AveragePicker(range: Int): Int {
+internal fun chooseAverageWindow(range: Int): Int {
     if (range <= 7) return 0
     val choices = if (range > 30) listOf(0, 7, 30) else listOf(0, 7)
     val suggested = LocalSearchTarget.current == "Moving averages"

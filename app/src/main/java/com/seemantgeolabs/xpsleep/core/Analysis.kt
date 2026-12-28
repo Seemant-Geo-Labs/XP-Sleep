@@ -30,7 +30,7 @@ object Analysis {
     }
 
     private fun still(previous: List<Sample>) =
-        previous.takeLastWhile { it.asleep && (it.activity ?: 100) < 10 }.sumOf { it.seconds } >= 180
+        previous.takeLastWhile { it.quiet && (it.activity ?: 100) < 10 }.sumOf { it.seconds } >= 180
 
     fun smartWake(due: Due, at: Long, history: List<Sample>, goalMin: Int = 480): Boolean {
         if (due.alarm.smartMin == 0 || at !in (due.at - due.alarm.smartMin * MINUTE) until due.at) return false
@@ -38,12 +38,19 @@ object Analysis {
         if (options.goalFirst && estimatedSeconds(history) < (options.durationMin.takeIf { it > 0 } ?: goalMin) * 60) {
             return false
         }
-        val recent = contiguous(history.takeLast(16), at)
+        return renewedActivity(contiguous(history.takeLast(16), at))
+    }
+
+    /** One awake interval or a full minute of repeated movement must follow two continuous quiet minutes. */
+    private fun renewedActivity(recent: List<Sample>): Boolean {
         val last = recent.lastOrNull() ?: return false
-        if (last.phase !in listOf(Phase.AWAKE, Phase.MOVING)) return false
-        val quiet = recent.dropLast(1).filter { it.phase == Phase.STILL || it.phase == Phase.QUIET }
-        if (quiet.sumOf { it.seconds } < 120) return false
-        return last.phase == Phase.AWAKE || recent.dropLast(1).lastOrNull()?.phase == Phase.MOVING
+        if (last.quiet) return false
+        if (last.phase == Phase.MOVING) {
+            val movement = recent.takeLastWhile { it.phase == Phase.MOVING }
+            if (movement.size < 2 || movement.sumOf { it.seconds } < 60) return false
+        }
+        val before = recent.dropLastWhile { !it.quiet }
+        return before.takeLastWhile { it.quiet }.sumOf { it.seconds } >= 120
     }
 
     internal fun contiguous(samples: List<Sample>, at: Long): List<Sample> {
@@ -57,11 +64,9 @@ object Analysis {
     }
 
     internal fun quietPeriod(samples: List<Sample>, at: Long) = contiguous(samples.takeLast(16), at)
-        .takeLastWhile { it.phase == Phase.QUIET || it.phase == Phase.STILL }
+        .takeLastWhile { it.quiet }
 
-    fun estimatedSeconds(samples: List<Sample>) = samples.asSequence()
-        .dropWhile { it.phase != Phase.STILL && it.phase != Phase.QUIET }
-        .filter { it.asleep }.sumOf { it.seconds }
+    fun estimatedSeconds(samples: List<Sample>) = NightReview(samples).sleepSec
 
     fun finish(run: Running, end: Long, input: List<Sample>, markers: List<Event>): Session {
         val stop = end.coerceIn(run.start + 1000, run.start + MAX_NIGHT)
@@ -71,17 +76,13 @@ object Analysis {
         samples += run.pendingPause(stop, samples, markers)
         val total = ((stop - run.start) / 1000).toInt()
         val known = samples.filter { it.phase != Phase.UNKNOWN }.sumOf { it.seconds }.coerceAtMost(total)
-        val firstRest = samples.indexOfFirst { it.phase == Phase.STILL || it.phase == Phase.QUIET }
-        val latency = samples.getOrNull(firstRest)?.let { ((it.at - run.start) / 1000).toInt() }
-        val sleep = estimatedSeconds(samples)
-        val awakenings = samples.zipWithNext().count { (a, b) ->
-            a.asleep && b.phase == Phase.AWAKE && b.follows(a)
-        }
+        val review = NightReview(samples)
+        val latency = review.onset?.let { ((it - run.start) / 1000).toInt() }
         val night = Night(
             id = run.id, start = run.start, end = stop, zone = run.zone, source = Source.TRACKED,
             nap = run.napMin > 0, goalMin = if (run.napMin > 0) run.napMin else run.prefs.goalMin,
-            sleepSec = sleep.coerceAtMost(known), unknownSec = total - known, latencySec = latency,
-            awakeCount = awakenings.takeIf { known > 0 },
+            sleepSec = review.sleepSec.coerceAtMost(known), unknownSec = total - known, latencySec = latency,
+            awakeCount = review.awakenings.takeIf { samples.any { sample -> sample.measured } },
             snoreSec = samples.sumOf { it.snoreSec }.coerceAtMost(total).takeIf { samples.any { it.snoreMeasured } },
             noiseDb = samples.mapNotNull { it.db }.mean(),
             avgBpm = samples.mapNotNull { it.bpm }.mean(), avgOxygen = samples.mapNotNull { it.oxygen }.mean(),
@@ -163,12 +164,15 @@ class Trends(index: JournalDays, val goal: Int, val days: Int, val until: LocalD
 
     companion object {
         fun distance(a: Int, b: Int) = min(abs(a - b), 1440 - abs(a - b))
+
+        /** Omit a typical time when the mean clock distance from it exceeds three hours. */
         fun clockMean(times: List<Int>): Int? {
             if (times.isEmpty()) return null
             val x = times.sumOf { cos(it * PI / 720) }
             val y = times.sumOf { sin(it * PI / 720) }
             if (hypot(x, y) < 1e-6) return null
-            return (atan2(y, x) * 720 / PI).roundToInt().mod(1440)
+            val center = (atan2(y, x) * 720 / PI).roundToInt().mod(1440)
+            return center.takeIf { times.sumOf { time -> distance(time, center).toLong() } <= 180L * times.size }
         }
 
         fun travelShift(destination: ZoneId, at: Long, local: ZoneId = ZoneId.systemDefault()): Int {

@@ -54,6 +54,18 @@ class MorningTest {
         }
     }
 
+    @Test fun comparisonNeedsCompleteEarlierNightsEvenAcrossAWakeDateBoundary() {
+        val subject = night(0)
+        val baseline = listOf(night(-2), night(-3))
+        val adjacent = night(-1, wake = 23 * 60)
+        assertEquals(subject.start, adjacent.end)
+        val overlap = adjacent.copy(end = subject.start + 1)
+        assertNull(MorningComparison.of(subject, baseline + overlap))
+        val complete = MorningComparison.of(subject, baseline + adjacent)
+        assertEquals(3, complete?.count)
+        assertEquals(0, complete?.durationMin)
+    }
+
     @Test fun comparisonUsesEarlierUsableNightsOncePerDayWithWraparound() {
         val subject = night(0, 420, 430).copy(awakeCount = 3, latencySec = 11 * 60, avgBpm = 62)
         val earlier = listOf(night(-1), night(-2), night(-28)).map {

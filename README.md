@@ -29,6 +29,8 @@ Use **Add oximeter** after selecting a heart strap to read oxygen from a second 
 
 Choose **Start sleep tracking** or **Take a nap**. Pause to stop measurements, mark awake periods and add notes or tags during a session. Tap the lake to open a dim bedside clock. **Settings → Bedside clock** controls the dial, brightness, battery display, next alarm and screen timeout.
 
+For a nap, **Wait for rest** adds up to 15 minutes to settle in. **Power nap** adds a smart wake-up window after your chosen duration. Both options need phone motion, sonar or a primary heart rate sensor. Without one, the alarm uses the duration alone and saves your choices for next time. Check the latest alarm time before starting.
+
 Use **Pause** until you’re ready to resume, or **Pause for** to take a 5, 10, 15, 30 or 60 minute break. Turn on **Tracking setup → Flip to pause** with phone motion to take a five-minute break by turning the phone over and leaving it flat. A ringing or snoozed alarm takes priority over the gesture. Pausing releases the tracking wake lock and leaves alarms set. Battery saver can delay automatic resume. A delay beyond the requested break leaves a gap in the readings.
 
 For a shortcut, open **Settings → Home and mornings → Add Quick Settings tile** on Android 13 or later. You can also edit Quick Settings and drag in **XP-Sleep**, or add the home screen widget. Tap **Start sleep tracking** or **Start sleep timer** to open the app and start. During a session, the shortcut opens the controls. After an interruption it opens recovery. A locked phone or **Hide screen contents** requires you to review the session in the app.
@@ -68,7 +70,7 @@ The goal alarm keeps counting through pauses and phone clock changes. Earlier al
 - Under **After ringing**, choose whether dismissing this alarm ends tracking or keeps it running. The default follows your sleep schedule. One-time alarms can remove themselves from the list when they ring. Snoozes, backups and wake-up checks keep working.
 - Under **Snooze and wake-up check**, set **Time to confirm**, choose when to ask after dismissal and allow up to three checks. For example, with a 10-minute delay and 5 minutes to confirm, the follow-up alarm rings 15 minutes after dismissal unless you tap **I’m up**. Dismissing the follow-up can start the next check.
 - The **Wake-up checks** notification channel controls the prompt. Silencing or blocking it leaves the follow-up alarm set. Tap **I’m up** in the notification or in **Alarms** during the confirmation window. The notification confirms only the next open check. Open **Alarms** to see the others or cancel a check before its window opens.
-- A smart wake-up window allows an earlier alarm when the tracker observes activity after quiet rest. The scheduled deadline remains in Android. You can give the duration goal priority or start phone tracking ahead of the window.
+- A smart wake-up window allows an earlier alarm after at least two continuous quiet minutes followed by an awake interval or a minute of repeated movement. The scheduled deadline remains in Android. You can give the duration goal priority or start phone tracking ahead of the window.
 - **Settings → Sleep schedule** controls bedtime reminders, optional automatic starts and automatic finish. Start manually for microphone, sonar and Bluetooth. At battery reserve, XP-Sleep suspends sensors and stops wind-down playback. Alarms still need a powered-on phone.
 - **Wait for screen off** starts a countdown at bedtime or when the screen turns off, whichever comes later. Turning on the screen resets it. XP-Sleep waits up to two hours without recording. You can skip tonight from the notification or start manually. An alarm’s separate smart tracking option can still start before its wake-up window.
 - Reopen XP-Sleep after force-stopping it or changing alarm permissions. Android can cancel alarms when you force-stop an app. After a restart, unlock once for journal and tracking access. The alarm schedule uses separate device-protected storage so a scheduled alarm can ring before that first unlock.
@@ -90,6 +92,10 @@ Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet.
 
 XP-Sleep keeps sparse readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 
+Each stretch of estimated rest starts with a quiet or very still interval. Restless movement can continue a stretch. After an awake interval, a pause, an unmeasured interval or a gap longer than five seconds, XP-Sleep waits for quiet before counting rest again. Only recorded seconds count. An awakening requires a change from rest to awake without a break in the readings. If the entire session consists of pauses, settling or gaps, the journal keeps the timeline and leaves the sleep estimate and score blank. That session adds no sleep debt.
+
+XP-Sleep checks older zero-duration sleep estimates against their saved timelines when you open the journal or restore a full backup. It keeps measured zeros. A summary from an older CSV has no timeline to check, so XP-Sleep keeps the reported value.
+
 Sonar checks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. A weak echo or a microphone interruption of at least one second restarts the check. A steady fan or someone else moving nearby can still affect the result. A missing estimate means the phone couldn’t identify a sustained pattern.
 
 **Journal → Recordings** appears when you have saved clips. Filter by wake date, sound or star, listen to one clip or a page of up to 12, and tap a label to open that sleep report. Leaving the screen or switching apps stops playback. Waveforms and peak levels come from the saved audio. A peak in dBFS measures the digital recording level; it cannot tell you the room’s loudness in decibels. Stars protect clips from automatic cleanup. Deleting a clip keeps its event label. Saving a WAV creates a separate, unencrypted copy.
@@ -100,7 +106,9 @@ Sonar checks for a repeating pattern across 30 seconds of clear echoes before sh
 
 Choose **Compare trends** to line up two charts by date, such as bedtime and morning rating. Each chart shows all available readings on its own scale. Tap either chart or use the slider to inspect a day. The arrows jump between dates with both readings. **Same-day averages** uses only those dates and needs at least two.
 
-For a smoother view, choose **14 days** or longer and tap **7-day average**. **90 days** and **Year** also offer a **30-day average**. The bold line uses the dates in your current filter. Each point needs a complete calendar window, a reading on that date and at least 4 of 7 or 15 of 30 days with readings. Gaps remain visible. Each chart counts its own readings. Clock averages account for midnight and disappear when times vary too widely.
+For a smoother view, choose **14 days** or longer and tap **7-day average**. **90 days** and **Year** also offer a **30-day average**. The bold line uses the dates in your current filter. Each point needs a complete calendar window, a reading on that date and at least 4 of 7 or 15 of 30 days with readings. Gaps remain visible. Each chart counts its own readings.
+
+Clock averages account for midnight. For example, 11 PM and 1 AM average to midnight. XP-Sleep hides a typical time when the mean distance from it exceeds three hours. This rule applies to charts, summaries and morning comparisons. **Sleep windows** still shows the individual nights.
 
 **Morning rating patterns** plots how rested you felt against bedtime, sleep length or wake time. Choose all days, workdays or free days. Tap a dot or step through the dates to open a report. Each dot uses the longest main sleep on one matching sleep day. Zero stars counts; unanswered ratings stay out. Clock times use the recorded zone and wrap across midnight.
 
@@ -132,9 +140,17 @@ Tap **Choose file**, check the preview and confirm what to restore. Matching ent
 
 If you edit a journal entry during review, review the import again before saving. A change to preferences affects restoring preferences, and a new snooze requires another confirmation before replacing alarms. Wait until a ringing alarm is dismissed. After restoring, reconnect accessories and reselect external audio files on the new phone. Check several reports and alarms before removing the original copy.
 
-Sleep as Android imports preserve available timestamps, comments, tags, motion, noise, events and supported vital signs. Matched stage intervals come from the source. XP-Sleep uses the exported `Hours` value within the recording duration and falls back to the interval if necessary. The published format leaves `LenAdjust` units and its relationship to `Hours` unclear. Compare imported durations with the original app before drawing conclusions. Keep the original export.
+Sleep as Android imports preserve available timestamps, comments, tags, motion, noise, events and supported vital signs. Matched stage intervals come from the source. XP-Sleep uses `Hours` for the recording duration and falls back to the time interval if needed. Sleep time stays within that interval.
+
+Sleep as Android uses [LenAdjust for awake minutes](https://forum.urbandroid.org/t/is-it-possible-to-include-wake-in-the-sleep-export-zip/15679/2), including settling and pauses. XP-Sleep follows the [documented examples](https://sleepdiary.github.io/core/src/SleepAsAndroid/): `-12` deducts 12 minutes, `-1` deducts one minute and `-1.0` marks a manual record. It applies a negative whole-minute adjustment only when it fits the duration and `Hours` agrees with the timestamps to within a minute. Other values stay in the report for reference. Review the adjustment count before importing and compare a few nights with the original app. Keep the original export.
+
+Existing entries keep their saved sleep time. XP-Sleep backups and summary CSV files carry the result, so restoring them never deducts the same time twice. The CSV field `imported_adjustment_applied` records whether the deduction contributed to the saved estimate.
+
+The chart groups imported pulse, oxygen and breathing readings by the source’s motion and noise intervals. A reading outside those intervals appears in its own one-second interval. The original timestamps remain in the event history. Gaps stay blank.
 
 XP-Sleep reads an explicit `0` in a Sleep as Android `Rating` field as zero stars. Blank and negative ratings stay unanswered. Older XP-Sleep files used zero for missing ratings. New XP-Sleep CSV files use `rated_zero` to distinguish the two.
+
+When analyzing an XP-Sleep CSV, filter on `has_sleep_estimate` before averaging `sleep_seconds`. A value of `false` marks an unconfirmed timer or a session without a sleep estimate. A measured zero has `has_sleep_estimate` set to `true`.
 
 ## Privacy
 
@@ -148,9 +164,10 @@ Use JDK 17, Android SDK Platform 36 and the included Gradle wrapper. Open the re
 
 ```sh
 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assemblePreview
+python quality/preview.py
 ```
 
-The installable preview is `app/build/outputs/apk/preview/app-preview.apk`. With a device connected, use `adb -s SERIAL install -r app/build/outputs/apk/preview/app-preview.apk`. Replace `SERIAL` with the intended device’s serial. The application ID is `com.seemantgeolabs.xpsleep`.
+The installable preview is `app/build/outputs/apk/preview/app-preview.apk`. The optional [APK check](quality/README.md#check-the-installable-preview) uses Python 3.11 or later and Android Build Tools. With a device connected, use `adb -s SERIAL install -r app/build/outputs/apk/preview/app-preview.apk`. Replace `SERIAL` with the intended device’s serial. The application ID is `com.seemantgeolabs.xpsleep`.
 
 For development, use `:app:assembleDebug`. Run Android tests only on a disposable emulator: they create journal entries, change preferences, request permissions and ring alarms. See [verification](quality/README.md) for instrumentation, virtual Bluetooth tests, coverage and mutation testing.
 

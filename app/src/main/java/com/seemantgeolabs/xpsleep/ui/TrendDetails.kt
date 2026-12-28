@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -107,7 +108,7 @@ fun ComparePeriods(current: Trends, previous: Trends) {
         now > before -> "${minutesText(now - before)} more per day"
         else -> "${minutesText(before - now)} less per day"
     }
-    Fold(Icons.Rounded.CompareArrows, "Previous ${current.days} days", label) {
+    Fold(Icons.AutoMirrored.Rounded.CompareArrows, "Previous ${current.days} days", label) {
         val range = "${previous.start.format(stamp("MMM d"))} – ${previous.until.format(stamp("MMM d"))}"
         Hint("Change from $range. You logged ${previous.logged.size} days then and ${current.logged.size} this period.")
         StatLine("Daily sleep", delta(now - before))

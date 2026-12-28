@@ -111,7 +111,11 @@ private fun ActivityTimeline(vm: SleepModel, session: Session, version: ByteArra
 private fun ReportHeading(night: Night) {
     val caption = when (night.source) {
         Source.MANUAL -> "Entered by hand"
-        Source.TRACKED -> if (night.nap) "Estimated nap" else "Estimated sleep"
+        Source.TRACKED -> when {
+            !night.hasSleepEstimate -> "Tracking session"
+            night.nap -> "Estimated nap"
+            else -> "Estimated sleep"
+        }
         Source.SLEEP_AS_ANDROID -> "Imported from Sleep as Android"
         Source.TIMER -> if (night.pendingTimer) "Time in bed · timer only" else "Sleep time confirmed by you"
     }
@@ -121,7 +125,7 @@ private fun ReportHeading(night: Night) {
         Column(Modifier.weight(1f)) {
             val value = when {
                 night.pendingTimer -> secondsText(night.totalSec)
-                night.unknownSec == night.totalSec -> "Unmeasured"
+                !night.hasSleepEstimate -> "Unmeasured"
                 else -> secondsText(night.sleepSec)
             }
             Text(value, style = face.headlineLarge)
@@ -204,8 +208,13 @@ private fun Metrics(n: Night, samples: List<Sample>) {
         StatLine("Original alarm time", "$day · ${timeLabel(it, n.zoneId)}")
     }
     n.importedLengthAdjustment?.takeIf { it != 0.0 }?.let {
-        StatLine("Original LenAdjust value", it.toString())
-        Hint("The export does not specify units. XP-Sleep keeps this value separate from sleep time.")
+        if (n.importedAdjustmentApplied) {
+            StatLine("Time deducted from sleep", minutesText(-it.toInt()))
+            Hint("Sleep as Android includes settling, pauses and awake time in this adjustment.")
+        } else {
+            StatLine("Original LenAdjust value", it.toString())
+            Hint("XP-Sleep kept this value for reference. It made no adjustment to sleep time.")
+        }
     }
 }
 
@@ -313,12 +322,17 @@ private fun DateRange(data: Trends, today: LocalDate, earlier: Boolean, change: 
 
 @Composable
 private fun Timing(data: Trends) {
+    if (data.nights.isEmpty()) return
     Section("Sleep timing")
     data.bedtime?.let { StatLine("Typical bedtime", clockLabel(it)) }
     data.wake?.let { StatLine("Typical wake time", clockLabel(it)) }
     data.midpoint?.let { StatLine("Midpoint of rest", clockLabel(it)) }
     data.variationMin?.let { StatLine("Bedtime variation", minutesText(it)) }
     data.jetLag?.let { StatLine("Social jet lag", minutesText(it)) }
+    if (data.bedtime == null || data.wake == null || data.midpoint == null) {
+        Hint("Some times vary too much to show an average. Check individual nights in Sleep windows.")
+        Gap(8)
+    }
     Hint("The longest night per day sets the timing. Social jet lag compares midpoints on workdays and free days.")
 }
 

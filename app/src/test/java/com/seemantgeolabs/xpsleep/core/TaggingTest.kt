@@ -36,6 +36,8 @@ class TaggingTest {
         fun tags(lux: List<Int?>): List<String> = r.finalTags(lux.map { Sample(start, 15, Phase.UNKNOWN, lux = it) }, emptyList())
         assertTrue(tags(listOf(null, null, 3)).isEmpty())
         assertTrue(tags(listOf(0, 1)).isEmpty())
+        assertEquals(listOf("Dim room"), tags(listOf(3, 3, 3)))
+        assertEquals(listOf("Bright room"), tags(listOf(20, 20, 20)))
         assertEquals(listOf("Dark room"), tags(listOf(2, 0, 3000)))
         assertEquals(listOf("Dim room"), tags(listOf(3, 4, 20)))
         assertEquals(listOf("Dim room"), tags(listOf(19, 19, 19)))
@@ -65,6 +67,8 @@ class TaggingTest {
             .map { Night(start, start + HOUR, tags = it) }
         assertEquals(listOf("tea", "Favorite", "Coffee", "Rain"), suggestedTags(listOf("tea", "Favorite"), history))
         assertEquals(listOf("Coffee", "Tea", "Rain"), suggestedTags(emptyList(), history))
+        assertTrue(suggestedTags(emptyList(), history.take(1)).isEmpty())
+        assertEquals(listOf("Coffee"), suggestedTags(emptyList(), history.take(2)))
         assertEquals(listOf("Just me"), suggestedTags(listOf("Just me"), emptyList()))
         assertEquals(listOf("Tea", "Coffee"), suggestedTags(listOf("Tea"), history, limit = 1))
     }

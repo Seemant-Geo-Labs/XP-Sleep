@@ -193,7 +193,7 @@ data class Sample(
         echo.takeUnless { SignalMetric.SONAR in sparse },
     ).maxOrNull()
     val activityPulse get() = bpm.takeUnless { SignalMetric.HEART in sparse }
-    val asleep get() = phase == Phase.STILL || phase == Phase.QUIET || phase == Phase.MOVING
+    val quiet get() = phase == Phase.STILL || phase == Phase.QUIET
     val measured get() = phase != Phase.PAUSED && phase != Phase.UNKNOWN
 
     fun checked() {
@@ -255,14 +255,17 @@ data class Night(
     val importedLengthAdjustment: Double? = null,
     // Older journals store 0.0 for an unanswered question.
     val ratedZero: Boolean = false,
+    val importedAdjustmentApplied: Boolean = false,
 ) {
     val zoneId get() = ZoneId.of(zone)
     val date get() = end.local(zoneId).toLocalDate()
     val totalSec get() = ((end - start) / 1000).toInt()
     val pendingTimer get() = source == Source.TIMER && unknownSec == totalSec
+    /** A tracked zero needs measured activity. Pauses and settling alone have no awakening count. */
+    val hasSleepEstimate get() = totalSec > unknownSec && (source != Source.TRACKED || sleepSec > 0 || awakeCount != null)
     val morningRating get() = rating.takeIf { it > 0 || ratedZero }
     fun rated(value: Double?) = copy(rating = value ?: 0.0, ratedZero = value == 0.0)
-    val efficiency get() = if (totalSec <= unknownSec) null else
+    val efficiency get() = if (!hasSleepEstimate) null else
         (100.0 * sleepSec / (totalSec - unknownSec)).roundToInt().coerceIn(0, 100)
     fun score(durationWeight: Int = 70) = breakdown(durationWeight)?.total
 
@@ -278,7 +281,7 @@ data class Night(
         importedDeep.checkFinite()
         importedNoise.checkFinite()
         importedSnore.checkFinite()
-        importedLengthAdjustment.checkFinite()
+        checkImportedDuration()
     }
 
     private fun checkJournal() {
