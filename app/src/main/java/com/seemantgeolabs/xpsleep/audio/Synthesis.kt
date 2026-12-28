@@ -9,7 +9,10 @@ import kotlin.math.*
 import kotlin.random.Random
 
 /** Procedural stereo audio. A continuous sample counter avoids seams between writes. */
-class Synthesis(private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF) {
+class Synthesis(
+    private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF,
+    private val random: Random = Random.Default,
+) {
     companion object {
         const val RATE = 24_000
         private val wave = DoubleArray(8192) { sin(2 * PI * it / 8192) }
@@ -25,7 +28,6 @@ class Synthesis(private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF) 
     private var dropHz = 0.0
     private var ember = 0.0
     private val notes = doubleArrayOf(392.0, 493.883, 587.33, 783.99, 659.255, 493.883, 440.0, 587.33)
-    private val random = Random.Default
     private val wakeHz = if (alarm?.supportsBeat == true) beat.hz else 0
     private val gains = DoubleArray(SoundLayer.entries.size)
     private val delta = DoubleArray(gains.size)
