@@ -176,8 +176,13 @@ class AcousticFlowTest : TrackingFixture() {
     @Test fun silenceFaintInputAndAnAudibleSignalProduceDistinctMeasurements() {
         val messages = mutableListOf<String>()
         val levels = mutableListOf<Pair<Int, Boolean?>>()
-        SoundWindow(context, true, { _, _ -> fail("No event at this level") },
-            { db, snoring -> levels += db to snoring }, messages::add).use { window ->
+        SoundWindow(context, true, { _, _ -> fail("No event at this level") }, { db, snoring, status ->
+            if (db == null) {
+                assertNull(snoring)
+                assertEquals(silent, status)
+            } else levels += db to snoring
+            messages += status
+        }).use { window ->
             fun feed(level: Int, count: Int) {
                 window.feed(ShortArray(count * SoundClassifier.SIZE) { if (it % 2 == 0) level.toShort() else (-level).toShort() })
             }
@@ -187,20 +192,21 @@ class AcousticFlowTest : TrackingFixture() {
             assertEquals(listOf(silent), messages)
             assertTrue(levels.isEmpty())
             feed(4, 4)
-            assertEquals(listOf(silent, quiet), messages)
+            assertEquals(listOf(silent) + List(4) { quiet }, messages)
             assertEquals(List(4) { -78 to null }, levels)
             feed(6, 1)
             assertEquals(-75 to false, levels.last())
             assertEquals("Listening", messages.last())
             feed(5, 2)
             assertEquals(-76 to null, levels.last())
-            assertEquals(3, messages.size)
+            assertEquals(List(3) { "Listening" }, messages.takeLast(3))
             feed(5, 1)
             assertEquals(quiet, messages.last())
             feed(0, 3)
             assertEquals(silent, messages.last())
             feed(6, 1)
-            assertEquals(listOf(silent, quiet, "Listening", quiet, silent, "Listening"), messages)
+            assertEquals(listOf(silent) + List(4) { quiet } + List(3) { "Listening" } +
+                listOf(quiet, silent, "Listening"), messages)
             assertEquals(9, levels.size)
         }
     }

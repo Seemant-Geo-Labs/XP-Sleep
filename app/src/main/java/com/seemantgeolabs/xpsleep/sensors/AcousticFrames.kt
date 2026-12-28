@@ -29,8 +29,7 @@ internal class AcousticFrames(
         check(sounds == null)
         sounds = SoundWindow(context, prefs.clips, { detection, pcm ->
             if (revision === window.acousticRevision) event(detection, pcm, revision) else pcm?.fill(0)
-        }, { db, snoring -> window.noise(db, snoring, revision) },
-            { window.micStatus = it }, prefs.soundDetection, time)
+        }, { db, snoring, status -> window.noise(db, snoring, revision, status) }, prefs.soundDetection, time)
     }
 
     fun feed(block: ShortArray, elapsed: Long) {

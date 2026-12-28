@@ -151,8 +151,16 @@ class SensorWindow(
         value.breaths?.let(breaths::add)
     }
 
-    @Synchronized internal fun noise(value: Int, snoring: Boolean?, revision: AcousticRevision = acousticRevision) {
+    /** A confirmed loss of signal clears the live level and leaves prior measurements in the interval. */
+    @Synchronized internal fun noise(
+        value: Int?, snoring: Boolean?, revision: AcousticRevision = acousticRevision, status: String = micStatus,
+    ) {
         if (revision !== acousticRevision) return
+        micStatus = status
+        if (value == null) {
+            lastDb = -1L
+            return
+        }
         noise.add(value)
         db = value
         lastDb = clock()

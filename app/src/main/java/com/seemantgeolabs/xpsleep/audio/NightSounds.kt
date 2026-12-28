@@ -86,8 +86,7 @@ class SoundWindow(
     context: Context,
     private val record: Boolean,
     private val detection: (Event, ShortArray?) -> Unit,
-    private val measurement: (Int, Boolean?) -> Unit,
-    private val status: (String) -> Unit,
+    private val measurement: (db: Int?, snoring: Boolean?, status: String) -> Unit,
     private val settings: SoundSettings = SoundSettings(),
     private val time: () -> Long = ::now,
 ) : Closeable {
@@ -104,31 +103,14 @@ class SoundWindow(
     private var floor = -58.0
     private var quietWindows = 0
     private var emptyWindows = 0
-    private var reported = "Listening"
-
-    init { if (settings.hasRecognition && classifier == null) report(unavailable) }
+    init { if (settings.hasRecognition && classifier == null) measurement(null, null, unavailable) }
 
     private val unavailable get() = "Sound model unavailable · measuring level only"
 
-    private fun report(message: String) {
-        if (reported == message) return
-        reported = message
-        status(message)
-    }
-
-    /** Digital silence has no reading. A faint signal has a level but cannot support recognition. */
-    private fun signal(db: Int?): Boolean {
-        emptyWindows = if (db == null) emptyWindows + 1 else 0
-        val audible = db != null && db >= -75
-        quietWindows = if (!audible && classifier != null) quietWindows + 1 else 0
-        when {
-            emptyWindows >= 3 -> report("No microphone signal · check microphone access")
-            db == null -> return false
-            quietWindows >= 3 -> report("Too quiet for sound recognition")
-            classifier == null && settings.hasRecognition -> report(unavailable)
-            else -> report("Listening")
-        }
-        return audible
+    private fun status() = when {
+        classifier == null && settings.hasRecognition -> unavailable
+        quietWindows >= 3 -> "Too quiet for sound recognition"
+        else -> "Listening"
     }
 
     fun feed(samples: ShortArray) {
@@ -161,12 +143,18 @@ class SoundWindow(
 
     private fun analyze() {
         val rms = sqrt(analysis.sumOf { it.toDouble() * it } / analysis.size)
-        val db = if (rms == 0.0) null else (20 * log10(rms / 32768)).roundToInt().coerceIn(-120, 0)
-        val audible = signal(db)
-        if (db == null) return
+        if (rms == 0.0) {
+            if (classifier != null) quietWindows++
+            if (++emptyWindows == 3) measurement(null, null, "No microphone signal · check microphone access")
+            return
+        }
+        emptyWindows = 0
+        val db = (20 * log10(rms / 32768)).roundToInt().coerceIn(-120, 0)
+        val audible = db >= -75
+        quietWindows = if (!audible && classifier != null) quietWindows + 1 else 0
         val answer = if (audible) recognize() else null
         val snore = if (audible && classifier != null && settings.snoreEnabled) answer?.first == EventType.SNORE else null
-        measurement(db, snore)
+        measurement(db, snore, status())
         val burst = settings.burst(db, floor)
         floor = 0.96 * floor + 0.04 * db
         val type = answer?.first ?: if (burst) EventType.NOISE else return
@@ -178,7 +166,6 @@ class SoundWindow(
     } catch (_: Exception) {
         runCatching { classifier?.close() }
         classifier = null
-        report(unavailable)
         null
     }
 

@@ -22,7 +22,11 @@ class AudioPrivacyTest {
         SoundWindow(context, true, { event, pcm ->
             assertEquals(EventType.NOISE, event.type)
             receive(requireNotNull(pcm))
-        }, { _, _ -> }, { fail(it) }, levelOnly)
+        }, { db, snoring, status ->
+            assertEquals("Listening", status)
+            assertNotNull(db)
+            assertNull(snoring)
+        }, levelOnly)
 
     @Test fun throwingDuringDeliveryCannotRetainOrRedeliverAFullOrPartialClip() {
         for (full in listOf(true, false)) {
@@ -59,7 +63,10 @@ class AudioPrivacyTest {
     @Test fun failedAnalysisDiscardsThePendingClipEvenWhenTheCallerClosesTheStream() {
         var readings = 0
         val input = SoundWindow(context, true, { _, _ -> fail("Incomplete clip was delivered") },
-            { _, _ -> if (++readings == 2) error("Window closed") }, { fail(it) }, levelOnly)
+            { _, _, status ->
+                assertEquals("Listening", status)
+                if (++readings == 2) error("Window closed")
+            }, levelOnly)
         input.feed(signal)
         assertThrows(IllegalStateException::class.java) { input.feed(signal) }
         input.close()
@@ -120,6 +127,34 @@ class AudioPrivacyTest {
             readings.discardInterval()
         }
         assertNull(readings.signals().db)
+    }
+
+    @Test fun confirmedDigitalSilenceClearsTheLiveLevelButKeepsEarlierReadingsInTheInterval() {
+        var elapsed = 0L
+        val readings = SensorWindow { elapsed }
+        val faint = ShortArray(signal.size) { if (it % 2 == 0) 3 else -3 }
+        val silent = ShortArray(signal.size)
+        AcousticFrames(readings, 16_000, null).use { frames ->
+            frames.listen(context, record, ::now) { _, _, _ -> fail("Quiet input produced a clip") }
+            fun feed(pcm: ShortArray) {
+                elapsed += signal.size / 16
+                frames.feed(pcm, elapsed)
+            }
+            feed(faint)
+            assertEquals(-81, readings.signals().db)
+            repeat(3) { feed(silent) }
+            val silentNow = readings.signals()
+            assertEquals("No microphone signal · check microphone access", silentNow.micStatus)
+            assertNull(silentNow.db)
+            val previous = readings.sample(100_000L, 4)
+            assertEquals(-81, previous.db)
+            assertFalse(previous.snoreMeasured)
+            repeat(3) { feed(silent) }
+            assertNull(readings.sample(104_000L, 3).db)
+            feed(faint)
+            assertEquals("Listening", readings.signals().micStatus)
+            assertEquals(-81, readings.signals().db)
+        }
     }
 
     @Test fun aLongOrReversedMicrophoneGapDiscardsPartialAudioAndStartsANewWindow() {

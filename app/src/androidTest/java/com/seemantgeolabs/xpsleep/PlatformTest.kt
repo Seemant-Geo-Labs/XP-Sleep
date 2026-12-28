@@ -111,7 +111,10 @@ class PlatformTest {
             val detections = mutableListOf<Pair<Event, ShortArray?>>()
             val levels = mutableListOf<Int>()
             SoundWindow(context, record, { event, pcm -> detections += event to pcm },
-                { value, _ -> levels += value }, { fail(it) }).use { it.feed(audio) }
+                { value, _, status ->
+                    assertEquals("Listening", status)
+                    levels += requireNotNull(value)
+                }).use { it.feed(audio) }
             assertTrue(levels.isNotEmpty())
             assertTrue(levels.all { it in -12..-9 })
             assertTrue(detections.isNotEmpty())
@@ -130,7 +133,11 @@ class PlatformTest {
         val levels = mutableListOf<Int>()
         val messages = mutableListOf<String>()
         SoundWindow(context, true, { event, clip -> events += event; assertNull(clip) },
-            { level, snoring -> levels += level; assertNull(snoring) }, { messages += it }, off).use {
+            { level, snoring, status ->
+                level?.let(levels::add)
+                assertNull(snoring)
+                messages += status
+            }, off).use {
             it.feed(ShortArray(4 * SoundClassifier.SIZE))
             assertTrue(levels.isEmpty())
             assertTrue(events.isEmpty())
@@ -138,7 +145,7 @@ class PlatformTest {
             val signal = ShortArray(7 * SoundClassifier.SIZE) { i -> (sin(i * PI / 12) * 8_000).toInt().toShort() }
             it.feed(signal)
             assertEquals(7, levels.size)
-            assertEquals("Listening", messages.last())
+            assertEquals(List(7) { "Listening" }, messages.drop(1))
         }
         assertEquals(EventType.NOISE, events.single().type)
     }

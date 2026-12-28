@@ -59,13 +59,26 @@ class EchoResetTest {
         val echo = Echo(91, 25, 15)
         window.discardInterval()
         window.echo(echo, elapsed, revision)
-        window.noise(-26, true, revision)
+        window.noise(-26, true, revision, "Old input")
         assertEquals(Signals(), window.signals())
         assertEquals(Sample(start, 1, Phase.UNKNOWN), window.sample(start, 1))
         window.echo(echo, elapsed, window.acousticRevision)
-        window.noise(-26, false, window.acousticRevision)
+        window.noise(-26, false, window.acousticRevision, "Listening")
+        window.noise(null, null, revision, "Stale silence")
         assertEquals(91, window.signals().echo)
         assertEquals(-26, window.signals().db)
+        assertEquals("Listening", window.signals().micStatus)
+    }
+
+    @Test fun confirmedSilenceExpiresOnlyTheLiveValueAndANewReadingRestoresIt() {
+        window.noise(-31, true, status = "Listening")
+        window.noise(null, null, status = "No signal")
+        assertEquals(Signals(micStatus = "No signal"), window.signals())
+        assertEquals(Sample(start, 4, Phase.UNKNOWN, db = -31, snoreSec = 1), window.sample(start, 4))
+        assertEquals(Sample(start + 4000, 1, Phase.UNKNOWN), window.sample(start + 4000, 1))
+        window.noise(-80, null, status = "Too quiet")
+        assertEquals(Signals(db = -80, micStatus = "Too quiet"), window.signals())
+        assertFalse(window.sample(start + 5000, 1).snoreMeasured)
     }
 
     @Test fun disablingTheProbeStopsProcessingEchoesWithoutClosingTheStream() {
