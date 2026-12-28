@@ -18,7 +18,7 @@ Use the **Search** icon on a main tab or in Settings to find a control, an alarm
 ## Tonight
 
 - **Phone motion:** Open **Sleep → Tracking setup**. With motion enabled, place the phone on the mattress near you. Keep the phone uncovered and follow its charging and heat precautions. A shared or very firm mattress can affect readings.
-- **Sonar:** Turn it on only with everyone’s consent. Place the phone on a stable bedside table with the speaker toward your torso. Turn off **Phone motion** there, since a stationary phone can look like quiet sleep. Disconnect headphones, start with low media volume and compare 18, 19 and 20 kHz in the sensor test. Stop if anyone can hear it or finds it uncomfortable. Hardware, room layout, fans, other people and pets affect the result. Weak echoes can leave gaps.
+- **Sonar (experimental):** Turn it on only with everyone’s consent. Place the phone on a stable bedside table with the speaker toward your torso. Turn off **Phone motion** there, since a stationary phone can look like quiet sleep. Disconnect headphones, start with low media volume and compare 18, 19 and 20 kHz in the sensor test. Stop if anyone can hear it or finds it uncomfortable. [Check the readings](#check-sonar) before using sonar for smart wake-up.
 - **Bluetooth:** Wake the accessory, select **Find sensors**, then run **Test sensors**. XP-Sleep reads standard Bluetooth LE Heart Rate and Pulse Oximeter services. Heart-rate variability (HRV) needs beat-to-beat RR intervals. Some watches use private protocols.
 - **Sound:** Sound analysis and saving clips have separate switches. Get permission from everyone nearby. On-device recognition can misidentify sounds. The microphone can also pick up wind-down playback. Star a clip to keep it beyond the retention period. A faint signal can give a sound level without enough information to check for snoring. If the microphone stops supplying a signal, the live level clears. Earlier measurements stay in the journal.
 - **Timer only:** Log the interval without sensors and confirm how much you slept afterward. The timer preserves your sensor choices for later. Smart wake-up requires measured activity.
@@ -67,6 +67,12 @@ The goal alarm keeps counting through pauses and phone clock changes. Earlier al
 
 Regular alarms follow your phone’s time zone. When the clock moves back, XP-Sleep uses the first occurrence of a time that still lies ahead. If you set a new 1:30 AM alarm after the first 1:30 AM, it can ring at the second one. The preview and **Next 7 days** show the UTC offset for repeated times. A repeating alarm that already rang that day stays quiet. When the clock jumps forward, a time inside the gap moves forward by the length of the gap.
 
+If a clock change pushes an alarm past midnight, **Next 7 days** shows when it will ring and lists the original date. For example, if Saturday’s 11:30 PM alarm moves to Sunday at 12:30 AM, skipping it leaves Sunday’s regular evening alarm in place. Bedtime reminders and automatic starts follow the same rule.
+
+If two dates of the same alarm land at exactly the same time, it rings once. **Skip** and **Undo skip** cover both dates. To change just one, tap its row under **Next 7 days**.
+
+When several alarms are due, the lock screen shows how many are waiting. Dismiss or snooze each alarm separately. The screen shows the scheduled time for an early smart wake-up or an alarm delivered at least a minute late. **Hide screen contents** hides the alarm name and scheduled time on this screen.
+
 - Create one-time, weekly or rotating shift alarms. **Which weeks** offers every week, alternating weeks from a date you choose, and odd or even ISO weeks. Weeks start on Monday. ISO week 53 and the following week 1 are both odd. Choose **Every other week** for uninterrupted alternation.
 - Choose XP-Sleep when another Android app asks to create or show alarms. A request can fill in the time, name and weekdays. Check the draft and tap **Save alarm**. XP-Sleep uses your own sound and dismissal settings and leaves early wake-up off unless you turn it on. A request cannot skip review.
 - Open **Next 7 days** to skip or move a single occurrence. Use **Date exceptions** to add, move or skip up to 60 dates per repeating alarm. A scheduled break takes priority. A separate **Bedtime reminder** lets a recurring nap or shift have its own duration and notice period.
@@ -92,6 +98,8 @@ Regular alarms follow your phone’s time zone. When the clock moves back, XP-Sl
 
 **Journal** lists entries by their actual wake date. Open a report to inspect the timeline, interruptions, sensor coverage, alarm responses and notes. You can correct estimates, split or merge compatible recordings, exclude an entry from trends and review overlaps. A gap means XP-Sleep lacks a reading. If a session is interrupted, open **Sleep** to review the saved checkpoint.
 
+**Edit times, notes and tags** uses the time zone saved with the entry. When the clock moves back, **First** and **Second** show both occurrences of a repeated time with their UTC offsets. Changing the minute keeps the original offset when possible. If the clock skipped the time you choose, review the suggested adjustment before saving. Check the duration before trimming: trimming permanently removes readings and clips outside the new times.
+
 If tracking stopped and the automatic finish time has passed, **Save at time limit** keeps the full interval. Missing readings stay blank. **Save to last checkpoint**, when available, ends the entry at the last saved reading, marker or scheduled pause end. Neither option restarts the sensors.
 
 Use **Journal → Manage tags** to rename or remove a tag, or enter the name of another tag to merge them. Review the entry count before confirming. The change applies to favorites and the whole journal, including naps and entries left out of Trends. Notes, dream text and automatic tagging rules stay unchanged. In Journal, search for `#walk` to find tags alone or `walk` to include notes and dreams.
@@ -116,15 +124,15 @@ Each stretch of estimated rest starts with a quiet or very still interval. Restl
 
 XP-Sleep checks older zero-duration sleep estimates against their saved timelines when you open the journal or restore a full backup. It keeps measured zeros. A summary from an older CSV has no timeline to check, so XP-Sleep keeps the reported value.
 
-Sonar checks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. The check restarts after settling, a weak echo, a tracking gap or a microphone interruption of at least one second. A steady fan or someone else moving nearby can still affect the result. A missing estimate means the phone couldn’t identify a sustained pattern.
-
 XP-Sleep discards unfinished clips and buffered audio when settling ends or tracking loses an interval. A microphone interruption of at least one second also clears the buffer. A new clip starts with fresh audio.
 
 **Journal → Recordings** appears when you have saved clips. Filter by wake date, sound or star, listen to one clip or a page of up to 12, and tap a label to open that sleep report. Leaving the screen or switching apps stops playback. Waveforms and peak levels come from the saved audio. A peak in dBFS measures the digital recording level; it cannot tell you the room’s loudness in decibels. Stars protect clips from automatic cleanup. Deleting a clip keeps its event label. Saving a WAV creates a separate, unencrypted copy.
 
 **Settings → Home and mornings** lets you choose a launch tab, the screen to show after tracking, alarm list order and report notifications. Turn on **Rate before results** to record how rested you feel before viewing a new report. Tap a star or choose **Set exact rating** for quarter stars from 0 to 5. Zero counts as a rating. Skip or clear a rating to leave it out of comparisons.
 
-**Trends** includes naps in daily totals. Scores, ratings, timing, tag comparisons and sensor averages use the longest main sleep per day. The sleep windows view compares consecutive nights by their shared local clock time in bed. A quiet HRV comparison needs five continuous minutes of quiet RMSSD readings in each half of a session. It shows how the two averages differ; it cannot determine recovery.
+**Trends** includes naps in daily totals. Scores, ratings, timing, tag comparisons and sensor averages use the longest main sleep per day. If two separate nights have the same sleep duration, XP-Sleep uses the one that ended later. The sleep windows view compares consecutive nights by their shared local clock time in bed. A quiet HRV comparison needs five continuous minutes of quiet RMSSD readings in each half of a session. It shows how the two averages differ; it cannot determine recovery.
+
+**Sleep challenge** follows a daily duration or bedtime target for 7, 14 or 30 days. Duration includes naps. Bedtime uses the longest main sleep and ignores naps. If two entries that count toward the challenge overlap, XP-Sleep leaves the affected days out until you review the entries. A challenge never changes your alarms.
 
 Choose **Compare trends** to line up two charts by date, such as bedtime and morning rating. Each chart shows all available readings on its own scale. Tap either chart or use the slider to inspect a day. The arrows jump between dates with both readings. **Same-day averages** uses only those dates and needs at least two.
 
@@ -142,10 +150,16 @@ Under **Tags and sleep**, open a tag to compare nights with and without it. Choo
 
 Select a date range in **Trends → Export sleep diary (PDF)** for a printable summary. The PDF follows your sleep-day and tag filters. It omits tag names, notes, dreams, audio and internal record IDs. Readings and morning ratings are optional. Store the PDF privately: it has no passphrase.
 
-- **Settings → Score and trends** adjusts the duration and efficiency weights, free days and sleep-day cutoff. For shift work, move the cutoff and choose which date labels the day. This regroups reports without rewriting timestamps or moving alarms.
+- **Settings → Score and trends** adjusts the duration and efficiency weights, free days and sleep-day cutoff. Midnight groups entries by wake date. For shift work, choose a different cutoff and label each sleep day by its start or end date. If the clock skips the cutoff, that day starts when the clock jumps forward. If the clock repeats it, the first occurrence starts the day. These choices leave journal timestamps and alarms unchanged.
 - Unconfirmed timers, entries under one minute, excluded entries and sessions with more than half their time unmeasured stay out of trends. Overlapping eligible entries exclude the affected days until you resolve them.
 - Morning comparisons use up to 28 earlier sleep days and need three recorded nights per measure. Missing days add no debt. Tag comparisons describe associations; they cannot establish cause.
 - **Journal → Add sleep → Forgot to track?** can suggest screen-off intervals on Android 10 or later. Optional Usage access lets XP-Sleep read screen and restart times when you request a search. Review the times yourself. A screen-off interval alone cannot establish sleep.
+
+### Check sonar
+
+The frequency comparison checks how clearly the microphone receives the tone. Even a strong signal can give misleading readings. In **Tracking setup → Test sensors**, compare **Sonar movement** while lying still and while turning over. Fans, pets, another person and small differences between the speaker and microphone clocks can affect the result. If movement stays high when you’re still or the phone misses your turns, turn off sonar. Use a fixed alarm while testing.
+
+XP-Sleep looks for a repeating pattern across 30 seconds of clear echoes before showing a breath estimate. It starts over after settling, a weak echo, a tracking gap or a microphone interruption of at least one second. In simulations, a drifting signal sometimes produced a rate with no breathing present, and some reflections produced twice the rate of the movement. A blank reading means the app couldn’t identify a sustained pattern. Neither a rate nor a blank reading can confirm whether someone is breathing.
 
 ## Back up and move data
 

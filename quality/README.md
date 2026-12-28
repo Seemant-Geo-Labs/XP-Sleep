@@ -44,7 +44,24 @@ To repeat a single alarm regression after a build:
 python quality/emulator.py --serial emulator-5576 --avd XP_Sleep_API36 --classes "AlarmDeliveryTest#observedScheduleMatchesAndroidOnCommitAndCancellation"
 ```
 
-The full device suite takes several minutes. One test interrupts a ringing service twice, waits for the first backup to ring and verifies that Android schedules exactly one later attempt. Allow screen and notification access, keep the emulator unlocked for Compose tests and avoid interacting with it until the run finishes.
+### Check clock changes
+
+Run `AlarmTransitionTest`, `MidnightAlarmTest`, `SharedDeadlineTest`, `ZoneRulesTest`, `SleepDayTest` and `JournalTimeTest` on the JVM. `ZoneRulesTest` compares schedules with the possible instants in the JDK time-zone database, sampling each distinct local transition time and jump size from 1970 through 2099. `SleepDayTest` checks that a custom cutoff closes the previous reporting day even when the clock rolls back across midnight. On a disposable Android device, run `--classes AlarmCalendarFlowTest,JournalClockFlowTest` to check the editors, including screen recreation, skipped minutes and corrections to an entry that changed during review.
+
+For a screen-off check, turn off automatic time and time zone on the test emulator. Select Nuuk, Greenland, and set the clock to Saturday, March 28, 2026 at 10:30 PM. Create a daily alarm for 11:30 PM, with smart wake-up off. The clock jumps from 10:59 PM to midnight. Check these results:
+
+1. **Next 7 days** shows Sunday at 12:30 AM and identifies Saturday as the original date. Sunday’s 11:30 PM alarm also appears.
+2. At 12:05 AM on Sunday, skip the next alarm. Sunday evening stays scheduled. Undo the skip. Open the 12:30 AM row and check that the editor applies changes to Saturday.
+3. With both alarms scheduled, lock the emulator. Dismiss the 12:30 AM alarm. Set the clock back to 12:25 AM. The next alarm should still be Sunday at 11:30 PM.
+4. Remove the test alarm and restore the original clock, time zone and automatic settings.
+
+To test late delivery, repeat the setup and change Sunday evening’s alarm to 12:35 AM on Sunday using **Next 7 days**. Lock the emulator before the first alarm. Advance the clock to Sunday at 12:36:30 AM. With **Hide screen contents** off, check that the first alarm shows 12:30 AM and **1 more alarm waiting**. Dismiss it. The second should show 12:35 AM. Dismiss that one, set the clock back to 12:29 AM and check that the next alarm is Monday at 11:30 PM. Remove the test alarm and restore the clock settings.
+
+To check two dates that share one alarm time, change Sunday evening’s alarm to Sunday at 12:30 AM instead. The calendar should list two dates and count one ring for Sunday. **Skip Sun, Mar 29** should move the next alarm to Monday at 11:30 PM. Reopen the app and tap **Undo skip**. Check that the alarm rings once at 12:30 AM. For automatic tracking, try a daily 11:00 PM bedtime with a second bedtime of midnight on Sunday only. Skipping that midnight should move the next bedtime to Monday at 11:00 PM. Restore the original settings after both checks.
+
+### Check alarm delivery and recovery
+
+Allow an hour or more for the full device suite, depending on the host. One test interrupts a ringing service twice, waits for the first backup to ring and verifies that Android schedules exactly one later attempt. Allow screen and notification access, keep the emulator unlocked for Compose tests and avoid interacting with it until the run finishes.
 
 For alarm recovery, run `--classes BlockedAlarmTest,BlockedAlarmFlowTest,AlarmFallbackTest,AlarmDeliveryTest,AlarmFaultTest --quiet-audio`. The tests simulate Android refusing a service start and foreground playback, check the original deadline in `AlarmManager`, then wait for Android to deliver the scheduled alarm. They also check notification actions, stale retries, late audio providers, vibration-only alarms and cleanup after dismissal. Check actual loudness on your phone.
 
@@ -53,6 +70,12 @@ To check what happens when two commands arrive together, run `--classes BlockedA
 Run `--classes QueuedTrackingTest,BedtimeFlowTest,GoalAlarmFlowTest --quiet-audio` to check automatic starts. The tests hold a request while the owner edits a wake-up alarm, changes tracking mode or skips bedtime. They check the saved journal and pending alarm, then try a full minute with the screen off. Keep the emulator plugged in and let the tests turn its screen off and on.
 
 For launcher integration, use an unlocked Android 16 emulator with the stock launcher. Open **Settings → Home and mornings**, add the Quick Settings tile and pin both widgets. Run `--classes LauncherHostTest --coverage --supplement launcher`. The tests cancel new pin requests, check the tile label in timer and privacy modes and open Sleep from the tile. Remove the tile and widgets afterward. The ordinary run skips the interactions that need a pinned widget or an installed tile.
+
+### Check local file transfers
+
+Run `--classes DocumentPickerFlowTest --coverage --supplement picker` on a new Android 10 or later emulator with an empty journal. The test supplies Android file picker results and uses temporary, unpublished files in the emulator’s Downloads collection. It checks a plain backup without audio, a summary CSV, an encrypted restore with starred audio, a WAV copy and a timeline without dates or private text. It deletes the test files afterward. On a populated emulator, it checks cancellation and the overlap warning and leaves the existing entries in place.
+
+Also check the system picker itself on a disposable device. Add a manual entry with a distinctive note and export a CSV and an encrypted backup. Delete the synthetic entry, import the backup and export another CSV. Compare the two CSV files byte for byte. Check that cancelling a file selection leaves the journal unchanged. Delete the exported files after the check.
 
 ## Check the installable preview
 
@@ -79,6 +102,17 @@ The script installs the APKs and runs six cases in sequence. Use `--profile` wit
 The strap and combined band send 60 bpm with alternating beat intervals that round to 20 ms RMSSD. Every Pulse Oximeter service sends 79 bpm and 97% oxygen. This deliberate disagreement catches accidental pulse averaging. Test both services on the same band and on a strap and oximeter connected at the same time. Only the standalone oximeter should supply 79 bpm.
 
 The band reports 83% battery, the strap 61% and the oximeter 12%. The contact case omits the Battery Service, alternates six seconds of usable beats with six seconds of reported contact loss and keeps transmitting oxygen. A single rejected packet follows every valid heart reading. `BeatContinuityTest` checks gaps within packets, between packets and across connections.
+
+## Check sonar on a phone
+
+Use **Tracking setup → Test sensors**. Get consent from everyone nearby, leave sound recording off, disconnect external audio and keep the volume low. Stop if the tone causes discomfort. Record the phone model, Android version, volume, distance, orientation, frequency and placement for each trial. The one-minute test discards its readings when you leave, so note the observations before leaving the screen.
+
+1. Run **Compare frequencies** with the phone on a stable surface. A high percentage means the microphone received the tone clearly. It can also receive sound directly from the speaker.
+2. Test each comfortable frequency in an empty, quiet room. Leave the area after starting the test. Check for sustained high movement or a breath estimate. Repeat with a steady fan running. Movement while you approach or leave the phone can affect the range shown in the summary.
+3. With the phone in the same position, compare quiet intervals with deliberate turns. Repeat after changing the phone’s angle or distance. Confirm that weak echoes leave gaps. Check that muting media or changing the audio route stops the probe.
+4. To evaluate rates, use time-aligned measurements from a separate reference sensor with the wearer’s consent. Count missing estimates, rates during empty-room trials and doubled or halved rates separately. Keep subjects and devices used for evaluation separate from those used for tuning.
+
+The JVM tests exercise generated signals. They cannot establish accuracy in a bedroom. [Android allows different playback and capture clock rates](https://developer.android.com/ndk/guides/audio/audio-latency). A stationary 19 kHz test tone with a simulated 8 parts per million offset produced an awake interval. A simulated reflector moving 12 times per minute in phase with the direct path produced a rate of 24. These examples describe failure modes; they give no estimate of how often they occur on phones.
 
 ## Code quality
 
