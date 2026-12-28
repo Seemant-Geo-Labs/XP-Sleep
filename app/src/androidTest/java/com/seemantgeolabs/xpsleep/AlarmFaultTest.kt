@@ -133,7 +133,10 @@ class AlarmFaultTest {
 
     @Test fun theOriginalAlarmKeepsRingingWhenAndroidRefusesTheSnooze() = runBlocking {
         assertTrue(clock.fire(original.id, requireNotNull(original.fixed), smart = true))
+        withTimeout(8000) { clock.state.first { it.ringing.isNotEmpty() } }
         val ring = clock.book.ringing.single()
+        assertEquals(original, ring.due.alarm)
+        assertTrue(ring.smart)
         withTimeout(8000) { AlarmService.active.first { it == ring } }
         val failing = AlarmClock(context) { _, _ -> throw SecurityException("access changed") }
         assertNull(failing.resolve(ring.occurrence, ring.due.at, true))

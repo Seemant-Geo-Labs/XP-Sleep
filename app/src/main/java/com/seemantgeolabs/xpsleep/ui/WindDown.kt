@@ -91,7 +91,7 @@ internal fun TrackingPlayback(vm: SleepModel) {
     val playlist = prefs.windDown.useFiles
     val detail = if (playlist) "Local playlist" else "Sound mixer"
     ListRow(Icons.Rounded.GraphicEq, "Wind-down sounds", problem ?: detail, tail = {
-        if (playing) PaddedIcon(Icons.Rounded.Stop, "Stop wind-down sounds") { SoundService.stop(vm.context) }
+        if (playing) PaddedIcon(Icons.Rounded.Stop, "Stop wind-down sounds") { SoundService.stop() }
         else PaddedIcon(Icons.Rounded.PlayArrow, "Play wind-down sounds") {
             runCatching { SoundService.start(vm.context, prefs) }.onFailure { vm.home(Page.SOUNDS) }
         }
@@ -120,7 +120,7 @@ private fun Playback(vm: SleepModel, label: String, ready: Boolean, current: Pla
     val remaining = if (end != null && end > 0) " · ${elapsed(end - tick(monotonic = true))}" else ""
     val icon = if (end == null) Icons.Rounded.PlayArrow else Icons.Rounded.Stop
     Primary(if (end == null) label else "Stop$remaining", icon, enabled = ready || end != null) {
-        if (end == null) play() else SoundService.stop(vm.context)
+        if (end == null) play() else SoundService.stop()
     }
     if (current?.fading == true) Hint("Quiet rest detected. Fading out…")
 }

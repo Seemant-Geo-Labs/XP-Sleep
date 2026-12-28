@@ -23,7 +23,7 @@ class StereoTonesFlowTest : TrackingFixture() {
     private val playing get() = SoundService.current.value
 
     @After fun stopAudio() {
-        SoundService.stop(context)
+        SoundService.stop()
         ui.waitUntil(5000) { playing == null }
         SoundService.clearProblem()
     }

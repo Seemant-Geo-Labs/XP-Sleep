@@ -42,7 +42,7 @@ class PlaylistFlowTest : TrackingFixture() {
     private val audio get() = context.getSystemService(AudioManager::class.java)
 
     @After fun stopAudio() {
-        SoundService.stop(context)
+        SoundService.stop()
         ui.waitUntil(5000) { playing == null }
         SoundService.clearProblem()
     }

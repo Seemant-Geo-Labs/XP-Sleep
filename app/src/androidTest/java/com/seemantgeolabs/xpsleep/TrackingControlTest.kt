@@ -6,6 +6,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.TRACK_ID
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,6 +105,31 @@ class TrackingControlTest : TrackingFixture() {
         assertEquals(active.id, current.id)
         assertFalse(current.paused)
         assertFalse(events.any { it.type == EventType.WAKE || it.note == "Wrong night" })
+        assertEquals(previous, store.state.value.history.map { it.id }.toSet())
+    }
+
+    @Test fun aStartJustAfterDiscardKeepsItsOwnSessionAndNotification() {
+        TrackingService.start(context)
+        waitFor("Pause")
+        val original = current
+        val oldPause = context.awaitAction(TRACK_ID, "Pause")
+        runBlocking {
+            // Start at the first instant the UI can offer tracking again, before cleanup returns.
+            val restart = launch(Dispatchers.Unconfined) {
+                TrackingService.live.first { it.running == null }
+                TrackingService.start(context, tags = listOf("Reading"))
+            }
+            TrackingService.command(context, TrackingService.DISCARD, run = original)
+            withTimeout(10_000) { restart.join() }
+        }
+        ui.waitUntil(10_000) { TrackingService.live.value.running?.tags == listOf("Reading") }
+        assertNotEquals(original.id, current.id)
+        val note = runBlocking { context.awaitNotice(TRACK_ID, current.start) }
+        assertNotEquals(oldPause, note.actions.single { it.title == "Pause" }.actionIntent)
+        oldPause.send()
+        barrier("New session")
+        assertFalse(current.paused)
+        assertEquals(current, store.checkpoint()?.run)
         assertEquals(previous, store.state.value.history.map { it.id }.toSet())
     }
 

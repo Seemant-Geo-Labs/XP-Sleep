@@ -124,6 +124,7 @@ internal class Tracker(
     }
 
     private fun disconnect() {
+        if (hub != null) alarms.cancelEarly()
         cueJob?.cancel()
         cueJob = null
         val sensors = hub

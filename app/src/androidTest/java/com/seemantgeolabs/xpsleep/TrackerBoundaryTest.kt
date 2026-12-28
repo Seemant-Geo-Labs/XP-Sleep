@@ -1,9 +1,14 @@
 package com.seemantgeolabs.xpsleep
 
+import android.app.AlarmManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.alarms.AlarmService
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.timebase
+import com.seemantgeolabs.xpsleep.tracking.Tracker
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -11,6 +16,47 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TrackerBoundaryTest : TrackerFixture() {
     private val options = Preferences(awake = AwakeSettings(snooze = true, markerMin = 1))
+
+    private fun interruptEarlyWake(interrupt: (Tracker, Long) -> Unit) = runBlocking {
+        val at = now()
+        val start = at - 61 * MINUTE
+        val prefs = options.copy(goalMin = 60, batteryReserve = 10, alarmDefaults = Alarm(tone = Tone.SILENT))
+        val alarm = prefs.goalAlarm().toAlarm(start, prefs)
+        val run = Running(start, prefs, goalAlarmId = alarm.id, clock = context.timebase())
+        tracker(run, alarm = alarm, rest = 60).use { engine ->
+            val due = requireNotNull(clock.book.planned)
+            input.movement(true)
+            try {
+                instrument.runOnMainSync {
+                    val readings = engine.tick(at).recent
+                    assertTrue(Analysis.smartWake(due, at, readings, prefs.goalMin))
+                    assertTrue(clock.book.ringing.isEmpty())
+                    interrupt(engine, at)
+                    assertFalse(input.running)
+                }
+            } finally {
+                // Drain queued service starts before teardown looks for alarms to dismiss.
+                instrument.waitForIdleSync()
+            }
+            assertNull(withTimeoutOrNull(1500) { AlarmService.active.first { it != null } })
+            assertEquals(due, clock.book.armed)
+            assertEquals(due.at, context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime)
+            assertTrue(clock.book.ringing.isEmpty())
+        }
+    }
+
+    @Test fun endingTheSessionInvalidatesAQueuedEarlyWake() = interruptEarlyWake { engine, at ->
+        assertNull(engine.finish(true, at))
+    }
+
+    @Test fun pausingInvalidatesAQueuedEarlyWake() = interruptEarlyWake { engine, at ->
+        assertTrue(engine.pause(at))
+    }
+
+    @Test fun batteryReserveInvalidatesAQueuedEarlyWake() = interruptEarlyWake { engine, _ ->
+        engine.updateBattery(Battery(10, false))
+        assertTrue(engine.run.savingPower)
+    }
 
     @Test fun successiveAwakeMarkersKeepTheReasonAndDurationBeforeEachChange() = runBlocking {
         val run = Running(now() - 2 * MINUTE, options, clock = context.timebase())

@@ -49,8 +49,9 @@ class Player(
     }
 
     private fun acquireFocus(): Boolean {
-        val granted = manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        playing = granted || alarm != null
+        playing = playbackAllowed(alarm != null) {
+            manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
         if (!playing) onLost()
         return playing
     }
@@ -81,9 +82,10 @@ class Player(
 
     private fun startSynth() {
         worker = thread(name = "XP audio", isDaemon = true) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             var local: AudioTrack? = null
             try {
+                // A device can deny a priority boost while still allowing normal playback.
+                try { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) } catch (_: SecurityException) { }
                 val minBytes = AudioTrack.getMinBufferSize(Synthesis.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
                 val pcm = AudioFormat.Builder().setSampleRate(Synthesis.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
@@ -92,11 +94,7 @@ class Player(
                 track = local
                 local.setVolume(volume)
                 local.play()
-                val buffer = ShortArray(2400)
-                while (playing) {
-                    synth.render(buffer)
-                    if (local.write(buffer, 0, buffer.size) < 0) error("Audio output interrupted")
-                }
+                synth.stream({ playing }, local::write)
             } catch (_: Exception) {
                 if (playing) onLost()
             } finally {

@@ -24,21 +24,25 @@ class SoundService : Service() {
         val current = playback.asStateFlow()
         private val error = MutableStateFlow<String?>(null)
         val problem = error.asStateFlow()
+        private val stops = MutableStateFlow(0L)
+        private const val STOP_COUNT = "stops"
         private const val STOP = "stop"
         private const val ADJUST = "adjust"
         private const val SELECT = "select"
 
         fun start(context: Context, prefs: Preferences, index: Int = 0) {
             val program = prefs.soundProgram()
+            program.checkIndex(index)
             val intent = Intent(context, SoundService::class.java)
+                .putExtra(STOP_COUNT, stops.value)
                 .putExtra("program", json.encodeToString(program)).putExtra("index", index)
-            ContextCompat.startForegroundService(context, intent)
+            checkNotNull(context.startForegroundService(intent))
         }
 
         fun adjust(context: Context, mix: Map<String, Int>) {
             val timer = current.value ?: return
             if (timer.playlist != null) return
-            if (mix.none { it.value > 0 }) { stop(context); return }
+            if (mix.none { it.value > 0 }) return stop()
             context.startService(Intent(context, SoundService::class.java).setAction(ADJUST)
                 .putExtra("start", timer.start).putExtra("mix", json.encodeToString(mix)))
         }
@@ -49,7 +53,9 @@ class SoundService : Service() {
                 .putExtra("start", timer.start).putExtra("index", index))
         }
 
-        fun stop(context: Context) { context.stopService(Intent(context, SoundService::class.java)) }
+        // A direct stopService can tear down a queued foreground start before Android delivers it.
+        // Invalidate pending mixes and let the service close any current player on its main thread.
+        fun stop() { stops.update { it + 1 } }
         fun clearProblem() { error.value = null }
 
         fun changeTimer(minutes: Int) {
@@ -76,15 +82,20 @@ class SoundService : Service() {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var audio: Player? = null
+    private var lastStartId = 0
+    private var stopCount = 0L
     private var session = ""
     private var mix: Map<String, Int> = emptyMap()
     private val unplugged = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { stopSelf() }
+        override fun onReceive(context: Context, intent: Intent) { stop() }
     }
 
     override fun onCreate() {
         super.onCreate()
         channels()
+        scope.launch {
+            stops.collect { if (audio != null && it != stopCount) finish() }
+        }
         scope.launch {
             playback.collectLatest { timer ->
                 if (timer != null) {
@@ -97,10 +108,11 @@ class SoundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         try {
             when {
-                intent == null -> stopSelf()
-                intent.action == STOP -> if (audio == null || intent.hasCategory(session)) stopSelf()
+                intent == null -> finish()
+                intent.action == STOP -> if (audio == null || intent.hasCategory(session)) finish()
                 intent.action != null -> update(intent)
                 else -> begin(intent)
             }
@@ -117,11 +129,12 @@ class SoundService : Service() {
         session = owner
         mix = program.mix
         promote(timer)
-        if (AlarmClock.get(this).book.ringing.isNotEmpty()) return stopSelf()
+        stopCount = intent.getLongExtra(STOP_COUNT, -1)
+        if (stopCount != stops.value || AlarmClock.get(this).book.ringing.isNotEmpty()) return finish()
         if (TrackingService.live.value.running?.savingPower == true) return fail("Battery reserve is on. Playback is off.")
         audio?.close()
         error.value = null
-        val player = Player(this) { scope.launch { if (session == owner) stopSelf() } }
+        val player = Player(this) { scope.launch { if (session == owner) finish() } }
         audio = player
         playback.value = timer
         player.gain(timer.volume(SystemClock.elapsedRealtime()))
@@ -132,7 +145,7 @@ class SoundService : Service() {
     }
 
     private fun update(intent: Intent) {
-        val timer = playback.value ?: return stopSelf()
+        val timer = playback.value ?: return finish()
         if (timer.start != intent.getLongExtra("start", -1)) return
         if (intent.action == SELECT && timer.playlist != null) {
             val index = intent.getIntExtra("index", -1)
@@ -168,7 +181,7 @@ class SoundService : Service() {
         val file = requireNotNull(timer.playlist).files[timer.index]
         audio?.playTrack(file, completed = {
             val next = playback.value?.advance(SystemClock.elapsedRealtime())
-            if (next == null) stopSelf() else switch(next)
+            if (next == null) finish() else switch(next)
         }, failed = {
             fail("Couldn’t play track ${timer.index + 1}. Remove it and choose a playable file on this phone.")
         })
@@ -176,7 +189,7 @@ class SoundService : Service() {
 
     private fun fail(message: String) {
         error.value = message
-        stopSelf()
+        finish()
     }
 
     private suspend fun fadeAfter(timer: PlaybackTimer) {
@@ -187,18 +200,29 @@ class SoundService : Service() {
             audio?.gain(timer.volume(now))
             delay(250)
         }
-        if (playback.value == timer) stopSelf()
+        if (playback.value == timer) finish()
     }
 
-    override fun onDestroy() {
-        scope.cancel()
+    private fun finish() {
+        releasePlayer()
+        stopSelf(lastStartId)
+    }
+
+    private fun releasePlayer() {
+        session = ""
         audio?.close()
+        audio = null
         val files = playback.value?.playlist?.files
         playback.value = null
         if (files != null) {
             val app = applicationContext
             kotlin.concurrent.thread { app.releaseUnusedAudio(files) }
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        releasePlayer()
         runCatching { unregisterReceiver(unplugged) }
         super.onDestroy()
     }

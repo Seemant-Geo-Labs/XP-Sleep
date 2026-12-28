@@ -160,7 +160,7 @@ class FlowTest {
             ui.waitUntil(5000) { SoundService.current.value == null }
             find("Play mix").assertIsNotEnabled()
         } finally {
-            SoundService.stop(context)
+            SoundService.stop()
             store.configure { original }
         }
     }

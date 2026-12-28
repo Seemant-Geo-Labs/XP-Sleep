@@ -77,21 +77,25 @@ class SleepTile : TileService() {
     }
 }
 
+private const val MANUAL_TILE = "Open Quick Settings and use Edit to add XP-Sleep."
+
+@RequiresApi(33)
+internal fun tileRequestMessage(status: Int): String = when (status) {
+    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Added XP-Sleep to Quick Settings."
+    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "XP-Sleep is already in Quick Settings."
+    StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "Quick Settings stayed the same."
+    else -> MANUAL_TILE
+}
+
 @RequiresApi(33)
 internal fun Context.addSleepTile(result: (String) -> Unit) {
-    val fallback = "Open Quick Settings and use Edit to add XP-Sleep."
-    val manager = getSystemService(StatusBarManager::class.java) ?: return result(fallback)
     try {
+        val manager = getSystemService(StatusBarManager::class.java) ?: return result(MANUAL_TILE)
         manager.requestAddTileService(ComponentName(this, SleepTile::class.java), getString(R.string.app_name),
             Icon.createWithResource(this, R.drawable.ic_status), mainExecutor) { status ->
-            result(when (status) {
-                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "Added XP-Sleep to Quick Settings."
-                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "XP-Sleep is already in Quick Settings."
-                StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "Quick Settings stayed the same."
-                else -> fallback
-            })
+            result(tileRequestMessage(status))
         }
     } catch (_: RuntimeException) {
-        result(fallback)
+        result(MANUAL_TILE)
     }
 }

@@ -1,5 +1,6 @@
 package com.seemantgeolabs.xpsleep.alarms
 
+import android.content.Intent
 import android.hardware.*
 import android.os.*
 import android.view.KeyEvent
@@ -34,6 +35,18 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 class AlarmActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val occurrence = intent.getStringExtra(AlarmClock.RETRY) ?: return
+        intent.removeExtra(AlarmClock.RETRY)
+        AlarmClock.get(this).resumeRinging(occurrence)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val clock = AlarmClock.get(this)
         val ring = clock.book.ringing.firstOrNull()

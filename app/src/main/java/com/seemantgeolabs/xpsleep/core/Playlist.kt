@@ -63,9 +63,13 @@ internal data class SoundProgram(
         }
     }
 
+    fun checkIndex(index: Int) {
+        if (playlist == null) require(index == 0) else require(index in playlist.files.indices)
+    }
+
     fun start(at: Long, index: Int): PlaybackTimer {
         checked()
-        if (playlist == null) require(index == 0) else require(index in playlist.files.indices)
+        checkIndex(index)
         return PlaybackTimer.start(at, minutes, fadeOnRest).copy(
             minimumMin = minimumMin, level = volume, playlist = playlist, index = index,
         )

@@ -52,9 +52,11 @@ abstract class HomeWidget : AppWidgetProvider() {
 }
 
 internal fun Context.pinWidget(provider: Class<out HomeWidget>, feedback: (String) -> Unit) {
-    val sent = runCatching {
+    val sent = try {
         val manager = AppWidgetManager.getInstance(this)
-        manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(ComponentName(this, provider), null, null)
-    }.getOrDefault(false)
+        manager?.isRequestPinAppWidgetSupported == true && manager.requestPinAppWidget(ComponentName(this, provider), null, null)
+    } catch (_: RuntimeException) {
+        false
+    }
     if (!sent) feedback("Touch and hold the home screen, choose Widgets and find XP-Sleep.")
 }

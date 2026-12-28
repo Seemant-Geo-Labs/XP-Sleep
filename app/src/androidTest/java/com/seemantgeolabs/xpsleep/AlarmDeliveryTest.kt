@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -295,6 +296,7 @@ class AlarmDeliveryTest {
             clock.test(held)
             val ring = clock.book.ringing.single()
             awaitRing(ring.due.alarm.id, 10_000)
+            assertNull("A vibration-only alarm started audio", withTimeoutOrNull(1500) { alarmAudio().first { it } })
             assertEquals(AlarmKind.TEST, clock.book.ringing.single().due.alarm.kind)
             assertNull(clock.resolve(ring.occurrence, ring.due.at, true))
             assertNull(clock.resolve("unrelated", ring.due.at, false))
@@ -305,6 +307,26 @@ class AlarmDeliveryTest {
             assertEquals(initial, store.state.value)
         } finally {
             dismissRings()
+        }
+    }
+
+    @Test fun stoppingATestAlarmStopsPlaybackAndLeavesTheSystemVolumeAlone() = runBlocking {
+        val manager = context.getSystemService(AudioManager::class.java)
+        val volume = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+        for (tone in listOf(Tone.SYSTEM, Tone.HARP, Tone.LOCAL)) {
+            val alarm = Alarm(tone = tone, audioUri = if (tone == Tone.LOCAL) "content://unavailable/absent" else "",
+                volume = 5, vibrate = false, fadeSec = 0)
+            try {
+                clock.test(alarm)
+                val ring = clock.book.ringing.single()
+                awaitRing(ring.due.alarm.id, 10_000)
+                awaitAudio()
+                assertEquals(volume, manager.getStreamVolume(AudioManager.STREAM_ALARM))
+                AlarmService.respond(context, ring, false)
+                awaitSilent()
+                withTimeout(5000) { alarmAudio().first { !it } }
+                assertEquals(volume, manager.getStreamVolume(AudioManager.STREAM_ALARM))
+            } finally { dismissRings() }
         }
     }
 
@@ -435,19 +457,20 @@ class AlarmDeliveryTest {
         assertFalse(fallback.await(3500, TimeUnit.MILLISECONDS))
     }
 
-    private suspend fun awaitAudio() {
+    private fun alarmAudio() = callbackFlow {
         val manager = context.getSystemService(AudioManager::class.java)
-        val audible = callbackFlow {
-            val listener = object : AudioManager.AudioPlaybackCallback() {
-                override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
-                    if (configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM }) trySend(true)
-                }
+        val listener = object : AudioManager.AudioPlaybackCallback() {
+            override fun onPlaybackConfigChanged(configs: List<AudioPlaybackConfiguration>) {
+                trySend(configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM })
             }
-            manager.registerAudioPlaybackCallback(listener, Handler(Looper.getMainLooper()))
-            listener.onPlaybackConfigChanged(manager.activePlaybackConfigurations)
-            awaitClose { manager.unregisterAudioPlaybackCallback(listener) }
         }
-        withTimeout(10_000) { audible.first() }
+        manager.registerAudioPlaybackCallback(listener, Handler(Looper.getMainLooper()))
+        listener.onPlaybackConfigChanged(manager.activePlaybackConfigurations)
+        awaitClose { manager.unregisterAudioPlaybackCallback(listener) }
+    }
+
+    private suspend fun awaitAudio() {
+        withTimeout(10_000) { alarmAudio().first { it } }
     }
 
     private suspend fun alarmNotice(): Notification = context.awaitNotice(RING_ID, clock.book.ringing.first().started)

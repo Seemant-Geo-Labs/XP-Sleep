@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import androidx.core.content.ContextCompat
 import com.seemantgeolabs.xpsleep.XpSleep
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.*
@@ -29,6 +28,8 @@ class AlarmClock internal constructor(
         fun get(context: Context): AlarmClock = (context.applicationContext as XpSleep).alarmClock
         const val FIRE = "xp.wake"
         const val RESTORE = "xp.restore"
+        internal const val RETRY = "xp.retry_occurrence"
+        internal const val EARLY = "xp.early_occurrence"
         const val GUARD = "xp.guard"
         const val REMIND = "xp.remind"
         const val AUTO = "xp.auto"
@@ -39,6 +40,7 @@ class AlarmClock internal constructor(
     }
     private val prefs = context.createDeviceProtectedStorageContext().getSharedPreferences("alarms", Context.MODE_PRIVATE)
     private val system = context.getSystemService(AlarmManager::class.java)
+    private val early = EarlyWake()
     private val mutable = MutableStateFlow(
         prefs.getString("schedule", null)?.let { json.decodeFromString<ClockState>(it) } ?: ClockState(),
     )
@@ -46,11 +48,12 @@ class AlarmClock internal constructor(
     val book get() = state.value
     val exact get() = Build.VERSION.SDK_INT < 31 || system.canScheduleExactAlarms()
 
-    private fun intent(action: String, due: Due? = null, at: Long? = due?.at): PendingIntent {
+    private fun intent(action: String, due: Due? = null, at: Long? = due?.at, retry: String? = null): PendingIntent {
         val i = Intent(context, AlarmReceiver::class.java).setAction(action)
         if (due != null) i.putExtra("id", due.alarm.id)
         if (at != null) i.putExtra("at", at)
         // Android compares categories, but ignores extras when matching pending intents.
+        if (retry != null) i.addCategory(retry).putExtra(RETRY, retry)
         if (action == CONFIRM && due != null) i.addCategory("${due.alarm.id}:${due.at}")
         return PendingIntent.getBroadcast(context, action.hashCode(), i, PI_FLAGS)
     }
@@ -79,6 +82,12 @@ class AlarmClock internal constructor(
         val target = next.copy(alarms = plan.alarms, planned = plan.next, deadlines = plan.deadlines, timebase = current)
         val outcome = commit.change(prior, target, at, reversible)
         mutable.value = outcome.state
+        early.scheduleChanged(book.planned)
+        val previous = prior.ringing.firstOrNull()
+        if (previous != null && previous != book.ringing.firstOrNull()) {
+            clearRetry(previous)
+            auxiliary(ScheduleProblem.RECOVERY) { system.cancel(intent(GUARD, retry = previous.occurrence)) }
+        }
         auxiliary(ScheduleProblem.RECOVERY) { guardPlayback(book.ringing, current) }
         alarmReminders()
         refreshChecks()
@@ -105,10 +114,9 @@ class AlarmClock internal constructor(
 
     /** AlarmManager can wake a new process if playback dies with another attempt still due. */
     private fun guardPlayback(rings: List<Ring>, current: Timebase) {
-        val guard = intent(GUARD)
-        val head = rings.firstOrNull()
-        if (head == null) system.cancel(intent(RESTORE))
-        if (head == null || !exact || rings.size == 1 && !head.due.alarm.hasBackup) {
+        val head = rings.firstOrNull() ?: return
+        val guard = intent(GUARD, retry = head.occurrence)
+        if (!exact || rings.size == 1 && !head.due.alarm.hasBackup) {
             system.cancel(guard)
             return
         }
@@ -248,11 +256,9 @@ class AlarmClock internal constructor(
     @Synchronized fun reschedule(clockChanged: Boolean = false, foreground: Boolean = false) {
         val time = now()
         arm(recovered(), time, if (clockChanged) Replan.CLOCK_CHANGE else Replan.UPDATE)
-        if (book.ringing.isNotEmpty() && AlarmService.active.value == null) {
-            if (foreground) startRinging()
-            else if (exact) auxiliary(ScheduleProblem.RECOVERY) {
-                system.setAlarmClock(AlarmManager.AlarmClockInfo(time + 2000, context.openApp("alarms")), intent(RESTORE))
-            }
+        val head = book.ringing.firstOrNull()
+        if (head != null && AlarmService.active.value == null) {
+            if (foreground) startRinging() else requestRestore(head.occurrence)
         }
         reminders()
     }
@@ -317,25 +323,32 @@ class AlarmClock internal constructor(
             arm(book, at, Replan.CLOCK_CHANGE)
             return false
         }
-        if (smart && !canWakeEarly(due, at)) return false
-        if (!smart && due.at !in at - DELIVERY_GRACE..at + 2000) { arm(book); return false }
-        deliver(due, at, base, smart)
+        if (smart) return early.request(book, at, base) { launchPlayback(EARLY, it) }
+        if (due.at !in at - DELIVERY_GRACE..at + 2000) { arm(book); return false }
+        deliver(Ring(due, at, clock = base))
+        startRinging()
         return true
     }
 
-    private fun deliver(due: Due, at: Long, base: Timebase, smart: Boolean) {
-        val concurrent = book.alarms.arrivals(due, at, smart, deadlines = book.deadlines)
+    /** Only the active tracker can propose an early alarm. A pause ends that sensor interval. */
+    @Synchronized internal fun cancelEarly() = early.cancel()
+
+    /** Leave the original exact alarm untouched until Android has accepted the service. */
+    @Synchronized internal fun acceptEarly(occurrence: String, promote: (Ring) -> Boolean): Ring? {
+        val ring = early.take(occurrence, book, now(), context.timebase()) ?: return null
+        if (!promote(ring)) return null
+        deliver(ring)
+        return ring
+    }
+
+    private fun deliver(ring: Ring) {
+        val concurrent = book.alarms.arrivals(ring.due, ring.started, ring.smart, deadlines = book.deadlines)
         val deadlines = concurrent.associate { it.alarm.id to it.at }
         val state = recovered()
         val after = state.alarms.mapNotNull { if (it.id in deadlines) it.consumed(deadlines.getValue(it.id)) else it }
-        val rings = concurrent.map { Ring(it, at, smart, base) }
-        arm(state.copy(alarms = after, ringing = state.ringing.enqueue(rings)), at, Replan.RESET)
-        startRinging()
+        val rings = concurrent.map { if (it == ring.due) ring else Ring(it, ring.started, clock = ring.clock) }
+        arm(state.copy(alarms = after, ringing = state.ringing.enqueue(rings)), ring.started, Replan.RESET)
     }
-
-    private fun canWakeEarly(due: Due, at: Long) = due.alarm.smartMin > 0 &&
-        at in due.at - due.alarm.smartMin * MINUTE until due.at &&
-        !book.waking
 
     @Synchronized fun test(alarm: Alarm) {
         require(book.ringing.isEmpty()) { "An alarm is already ringing." }
@@ -345,14 +358,43 @@ class AlarmClock internal constructor(
         startRinging()
     }
 
-    private fun startRinging() {
-        runCatching { ContextCompat.startForegroundService(context, Intent(context, AlarmService::class.java)) }
-            .onFailure { context.alarmBlocked() }
+    private fun requestRestore(retry: String) = auxiliary(ScheduleProblem.RECOVERY) {
+        if (exact) {
+            val info = AlarmManager.AlarmClockInfo(now() + 2000, context.openApp("alarms"))
+            setWake(info, intent(RESTORE, retry = retry))
+        }
     }
 
-    @Synchronized fun resumeRinging() {
+    private fun clearRetry(ring: Ring) {
+        auxiliary(ScheduleProblem.RECOVERY) { system.cancel(intent(RESTORE, retry = ring.occurrence)) }
+        auxiliary(ScheduleProblem.RECOVERY) { context.notifications().cancel(BLOCKED_ID) }
+    }
+
+    /** A tap can start playback before Android delivers the pending retry. */
+    @Synchronized internal fun playbackStarted(ring: Ring) {
+        if (book.ringing.firstOrNull() == ring) clearRetry(ring)
+    }
+
+    private fun startRinging(retry: String? = null) {
+        if (!launchPlayback(RETRY, retry)) playbackBlocked(book.ringing.first(), retry)
+    }
+
+    private fun launchPlayback(key: String, occurrence: String?): Boolean {
+        val request = Intent(context, AlarmService::class.java).putExtra(key, occurrence)
+        return try { context.startForegroundService(request) != null } catch (_: RuntimeException) { false }
+    }
+
+    /** An accepted alarm gets one exact-alarm retry if Android blocks playback. */
+    @Synchronized internal fun playbackBlocked(ring: Ring, retry: String?) {
+        if (book.ringing.firstOrNull() != ring || AlarmService.active.value == ring) return
+        if (retry != ring.occurrence) requestRestore(ring.occurrence)
+        auxiliary(ScheduleProblem.RECOVERY) { context.alarmBlocked(ring) }
+    }
+
+    @Synchronized fun resumeRinging(retry: String? = null) {
+        if (retry != null && retry != book.ringing.firstOrNull()?.occurrence) return
         recoverPlayback()
-        if (book.ringing.isNotEmpty() && AlarmService.active.value == null) startRinging()
+        if (book.ringing.isNotEmpty() && AlarmService.active.value == null) startRinging(retry)
     }
 
     @Synchronized internal fun timeout(ring: Ring): RingTimeout {
@@ -400,7 +442,8 @@ class AlarmReceiver : BroadcastReceiver() {
         val clock = AlarmClock.get(context)
         when (intent.action) {
             AlarmClock.FIRE -> clock.fire(intent.getStringExtra("id").orEmpty(), intent.getLongExtra("at", 0), smart = false)
-            AlarmClock.RESTORE, AlarmClock.GUARD -> clock.resumeRinging()
+            AlarmClock.RESTORE, AlarmClock.GUARD ->
+                intent.getStringExtra(AlarmClock.RETRY)?.let { clock.resumeRinging(it) }
             AlarmClock.CONFIRM -> clock.confirm(intent.getStringExtra("id").orEmpty(), intent.getLongExtra("at", 0))
             AlarmClock.CHECK_READY -> clock.refreshChecks()
             AlarmClock.WINDOW, AlarmClock.ROUTINE -> early(context, clock, intent)
