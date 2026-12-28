@@ -231,6 +231,7 @@ internal class BleLink(
     }
 
     private fun changed(g: BluetoothGatt, id: UUID, value: ByteArray) {
+        val received = SystemClock.elapsedRealtime()
         val data = when (id) {
             heart -> BioSignals.heart(value)
             continuous, spot -> BioSignals.oximeter(value, spotCheck = id == spot)
@@ -241,11 +242,11 @@ internal class BleLink(
             if (closed || g !== gatt) return@post
             if (data == null) {
                 if (id != heart || !heartSubscribed) return@post
-                if (!noContact) return@post window.invalidBeats()
-                window.noContact()
+                if (!noContact) return@post window.invalidBeats(received)
+                window.noContact(received)
             } else {
                 val reading = input.role.reading(data, id == heart, heartSubscribed) ?: return@post
-                window.pulse(reading)
+                window.pulse(reading, received)
                 status("Connected")
             }
             receiving = true

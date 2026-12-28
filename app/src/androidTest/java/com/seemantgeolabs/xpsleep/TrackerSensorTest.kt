@@ -1,6 +1,5 @@
 package com.seemantgeolabs.xpsleep
 
-import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.alarms.AlarmService
 import com.seemantgeolabs.xpsleep.core.*
@@ -21,24 +20,27 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class TrackerSensorTest : TrackingFixture() {
     private class Input(val prefs: Preferences, val emit: (Event, ShortArray?) -> Unit) : SensorSource {
-        override val window = SensorWindow()
+        private var elapsed = 0L
+        override val window = SensorWindow { elapsed }
         var running = false
         override fun start() { running = true }
         override fun close() { running = false }
 
         fun movement(active: Boolean, count: Int = 600) {
             check(running)
-            val from = SystemClock.elapsedRealtime() - 60_000
             repeat(count) {
                 val x = if (active && it % 2 == 1) 1.2 else 0.0
-                window.acceleration(x, 0.0, 9.8, from + it * 100)
+                elapsed += 100
+                window.acceleration(x, 0.0, 9.8)
             }
         }
 
         fun flip() {
             check(running)
-            val now = SystemClock.elapsedRealtime()
-            for (i in 0..20) window.acceleration(0.0, 0.0, if (i < 10) 9.81 else -9.81, now - 1000 + i * 50)
+            for (i in 0..20) {
+                elapsed += 50
+                window.acceleration(0.0, 0.0, if (i < 10) 9.81 else -9.81)
+            }
         }
     }
 
@@ -104,6 +106,53 @@ class TrackerSensorTest : TrackingFixture() {
         }
     }
 
+    @Test fun aStalledTrackerCannotMoveOldReadingsForwardOrRingTheGoalAlarmEarly() = runBlocking {
+        val at = now()
+        val options = Preferences(goalMin = 60, flipPause = true, alarmDefaults = Alarm(id = "defaults", tone = Tone.SILENT))
+        val start = at - 61 * MINUTE - 1000
+        val alarm = options.goalAlarm().toAlarm(start, options)
+        val run = Running(start, options, goalAlarmId = alarm.id, clock = context.timebase())
+        tracker(run, alarm = alarm, rest = 60).use { engine ->
+            input.movement(true)
+            input.flip()
+            assertFalse(engine.checkPause(at))
+            val delayed = engine.tick(at)
+            assertFalse(engine.checkPause(at))
+            assertEquals(alarm, clock.book.planned?.alarm)
+            assertTrue(clock.book.ringing.isEmpty())
+            assertEquals(60, delayed.recent.size)
+            assertEquals(Phase.QUIET, delayed.recent.last().phase)
+            assertNull(delayed.signals.movement)
+            assertEquals(at, delayed.markers.single { it.type == EventType.GAP }.at)
+            assertEquals(at, store.checkpoint()?.lastTime)
+            assertEquals(delayed, engine.tick(at))
+            val empty = engine.tick(at + 30_000).recent.last()
+            assertEquals(Sample(at, 30, Phase.UNKNOWN), empty)
+            input.movement(false, 300)
+            val session = requireNotNull(engine.finish(false, at + MINUTE))
+            assertEquals(Phase.QUIET, session.samples.last().phase)
+            assertEquals(91, session.night.unknownSec)
+            assertEquals(3630, session.night.sleepSec)
+            assertEquals(session, store.session(run.id))
+            assertEquals(alarm, clock.book.planned?.alarm)
+        }
+    }
+
+    @Test fun stoppingAfterALongStallLeavesTheEntireGapUnmeasured() = runBlocking {
+        val run = Running(now() - 10 * MINUTE, Preferences(), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(false)
+            val end = run.start + 10 * MINUTE
+            val saved = requireNotNull(engine.finish(false, end))
+            assertTrue(saved.samples.isEmpty())
+            assertFalse(saved.night.hasSleepEstimate)
+            assertEquals(600, saved.night.unknownSec)
+            assertNull(saved.night.score())
+            assertEquals(listOf(EventType.START, EventType.GAP, EventType.STOP), saved.events.map { it.type })
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
     @Test fun flipsAreIgnoredByDefaultAndAnAlarmGestureCannotPauseTheNight() = runBlocking {
         val run = Running(now() - MINUTE, Preferences(), clock = context.timebase())
         tracker(run).use { engine ->
@@ -114,6 +163,7 @@ class TrackerSensorTest : TrackingFixture() {
         }
         val control = run.copy(id = newId(), prefs = Preferences(flipPause = true))
         tracker(control).use { engine ->
+            engine.tick(run.start + 30_000)
             val snooze = requireNotNull(Alarm().followUp(now(), true))
             clock.schedule(snooze)
             input.flip()
@@ -160,9 +210,10 @@ class TrackerSensorTest : TrackingFixture() {
     @Test fun consentControlsRecordingsAndLateCallbacksCannotCrossAPause() = runBlocking {
         val before = files
         val options = Preferences(noise = true, clips = true, nudge = true, delayMin = 1)
-        val run = Running(now() - 2 * MINUTE, options, clock = context.timebase())
+        val run = Running(now() - MINUTE - 20_000, options, clock = context.timebase())
         tracker(run, mic = true).use { engine ->
             val previousInput = input
+            engine.tick(run.delayUntil)
             val pcm = ShortArray(1600) { 700 }
             val first = Event(run.delayUntil, EventType.SNORE, confidence = 95)
             input.emit(first.copy(at = first.at - 1), pcm.copyOf())
@@ -198,6 +249,27 @@ class TrackerSensorTest : TrackingFixture() {
         }
     }
 
+    @Test fun delayedDetectionsKeepTheirOriginalTimesButCannotTriggerANudge() = runBlocking {
+        val before = now()
+        val options = Preferences(noise = true, nudge = true)
+        val run = Running(before - 90_000, options, clock = context.timebase())
+        tracker(run, mic = true).use { engine ->
+            fun snore(at: Long) = input.emit(Event(at, EventType.SNORE, confidence = 95), null)
+            snore(before - 50_000)
+            snore(before - 2000)
+            yield()
+            assertFalse(requireNotNull(store.checkpoint()).events.any { it.type == EventType.NUDGE })
+            engine.tick(before - 45_000)
+            snore(before - 20_000)
+            yield()
+            val events = requireNotNull(store.checkpoint()).events
+            assertFalse(events.any { it.type == EventType.NUDGE })
+            assertEquals(listOf(-50_000L, -2000L, -20_000L),
+                events.filter { it.type == EventType.SNORE }.map { it.at - before })
+            assertNull(engine.finish(true, engine.time()))
+        }
+    }
+
     @Test fun aDisabledOrDeniedMicrophoneCannotSaveInjectedAudio() = runBlocking {
         val before = files
         val original = Preferences(sonar = true, noise = true, clips = true, nudge = true)
@@ -207,7 +279,7 @@ class TrackerSensorTest : TrackingFixture() {
             assertFalse(input.prefs.usesMic || input.prefs.clips || input.prefs.nudge)
             input.emit(Event(engine.time(), EventType.BABY), ShortArray(32))
             yield()
-            assertEquals("Microphone off for this session", engine.tick(engine.time()).signals.micStatus)
+            assertEquals("Microphone off for this session", engine.tick(denied.start + MINUTE).signals.micStatus)
             assertEquals(listOf(EventType.START), requireNotNull(store.checkpoint()).events.map { it.type })
             assertNull(engine.finish(true, engine.time()))
         }

@@ -17,7 +17,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.io.Closeable
-import kotlin.math.min
 
 data class Live(
     val running: Running? = null,
@@ -138,7 +137,11 @@ internal class Tracker(
         val clip = audio?.takeIf { it.isNotEmpty() && clipCount < MAX_CLIPS && spaceForClip() }
         if (clip == null) add(event.copy(clip = null)) else saveClip(event, clip)
         if (event.type == EventType.SNORE) {
-            run.snoreCue(event.at, events)?.let { cue(it, EventType.NUDGE, time()) }
+            val at = time()
+            // A clip can finish several seconds after detection. Never play a queued cue after a stall.
+            if (at - cursor <= MINUTE && at - event.at in 0 until 15_000L) {
+                run.snoreCue(event.at, events)?.let { cue(it, EventType.NUDGE, at) }
+            }
         }
     }
 
@@ -215,7 +218,7 @@ internal class Tracker(
 
     fun checkPause(at: Long): Boolean {
         if (run.resumeDue(at)) return pause(at)
-        if (hub?.window?.takeFlip() != true) return false
+        if (at - cursor > MINUTE || hub?.window?.takeFlip() != true) return false
         // A flip used to snooze an alarm must not pause sleep tracking as well.
         val book = alarms.book
         if (book.ringing.isNotEmpty() || book.wakeDue(now()) || book.alarms.any { it.kind == AlarmKind.SNOOZE }) return false
@@ -241,13 +244,15 @@ internal class Tracker(
             samples += interval
         }
         if (!run.needsSensors) return
-        val elapsed = ((at - cursor) / 1000).toInt()
-        if (elapsed < 1 || (!force && elapsed < 30)) return
-        val seconds = min(elapsed, 60)
-        if (elapsed > 60) {
+        if (at - cursor > MINUTE) {
+            // The accumulator has no per-reading timestamps. It cannot identify the final minute of a gap.
+            hub?.window?.discardInterval()
             mark(EventType.GAP, at)
-            cursor = at - seconds * 1000
+            cursor = at
+            return
         }
+        val seconds = ((at - cursor) / 1000).toInt()
+        if (seconds < 1 || (!force && seconds < 30)) return
         val raw = hub?.window?.sample(cursor, seconds) ?: Sample(cursor, seconds, Phase.UNKNOWN)
         val data = when {
             cursor < run.delayUntil -> Sample(cursor, seconds, Phase.PAUSED)

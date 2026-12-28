@@ -102,7 +102,7 @@ private fun SelectedReading(
     val sparse = at?.let { report.samples[it].sparse }.orEmpty()
     if (trace.metric in sparse || second != null && second.metric in sparse) {
         val labels = sparse.joinToString { it.label }
-        Hint("Too few readings for an activity estimate from: $labels.", color = palette.tertiary)
+        Hint("Too few recent readings to estimate activity from: $labels.", color = palette.tertiary)
     }
     val detail = if (second == null) "" else ", ${second.metric.label}: $secondValue"
     if (report.samples.size > 1 || report.gapSec > 0 || report.timeline.times.isNotEmpty()) {
@@ -171,7 +171,7 @@ private fun ReadingChart(
     Hint(label, color = color)
     Hint("Readings in ${trace.count} of ${quantity(report.samples.size, "interval")}.")
     if (trace.sparseCount > 0) {
-        Hint("Too few readings in ${quantity(trace.sparseCount, "interval")} to use this signal for sleep estimates.",
+        Hint("Too few recent readings in ${quantity(trace.sparseCount, "interval")} to use this signal for sleep estimates.",
             color = palette.tertiary)
     }
     Gap(8)

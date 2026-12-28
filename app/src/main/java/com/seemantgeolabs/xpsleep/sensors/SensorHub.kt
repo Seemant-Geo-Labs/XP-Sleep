@@ -33,43 +33,56 @@ private class Values {
     private var count = 0
     private var sum = 0L
     private var peak = 0
+    val present get() = count > 0
     fun add(value: Int) { count++; sum += value; peak = max(peak, value) }
     fun take(activity: Boolean = false): Int? {
-        if (count == 0) return null
+        if (!present) return null
         val average = sum.toDouble() / count
         val value = if (activity) min(100.0, average * 1.8 + peak * 0.5) else average
+        reset()
+        return value.roundToInt()
+    }
+    fun reset() {
         count = 0
         sum = 0
         peak = 0
-        return value.roundToInt()
     }
 }
 
+private fun fresh(at: Long, now: Long, seconds: Int = 4) = at >= 0 && now - at in 0 until seconds * 1000L
+
 /** Small, thread-safe accumulator. Wall time dates observations; monotonic time expires live values. */
-class SensorWindow(private val echoCounter: EchoCounter? = null) {
+class SensorWindow(
+    private val echoCounter: EchoCounter? = null,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private var intervalStart = clock()
     private var gx = 0.0
     private var gy = 0.0
     private var gz = 0.0
-    private var lastMotion = 0L
-    private var lastEcho = 0L
-    private var lastPulse = 0L
+    private var lastMotion = -1L
+    private var lastEcho = -1L
+    private var lastClearEcho = -1L
+    private var lastPulse = -1L
+    private var heartPacket = -1L
     private var missedContact = 0
     private var sensorBattery: Int? = null
     private var oximeterBattery: Int? = null
-    private var lastOxygen = 0L
-    private var lastDb = 0L
+    private var lastOxygen = -1L
+    private var lastLight = -1L
+    private var lastDb = -1L
     private var motion = 0
     private var flip: FlipDetector? = null
-    private var flipped = false
+    private var flippedAt: Long? = null
     private var echo: Echo? = null
     private var heart = 0
-    private var oxygen = 0
+    private var oxygen: Int? = null
     private var lux: Int? = null
     private var db = 0
-    private val beats = BeatHistory()
+    private var beats = BeatHistory()
     private var snore = 0
     private var checkedSnoring = false
-    private val evidence = ActivityEvidence()
+    private var evidence = ActivityEvidence()
     private val motions = Values()
     private val echoes = Values()
     private val pulses = Values()
@@ -78,7 +91,12 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     private val noise = Values()
     private val lights = Values()
     @Volatile var motionStatus = ""
-    @Volatile var echoStatus = ""
+    var echoStatus = ""
+        @Synchronized set(value) {
+            field = value
+            echo = null
+            lastClearEcho = -1L
+        }
     @Volatile var micStatus = ""
     @Volatile var btStatus = ""
     @Volatile var oxygenStatus = ""
@@ -87,20 +105,21 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     /** Reuse the motion stream. No extra listener stays registered while tracking is paused. */
     @Synchronized internal fun watchFlips() {
         flip = FlipDetector()
-        flipped = false
+        flippedAt = null
     }
 
     @Synchronized internal fun takeFlip(): Boolean {
-        if (!flipped) return false
+        val at = flippedAt ?: return false
         watchFlips()
-        return true
+        return at.isRecentMotion(clock())
     }
 
-    @Synchronized fun acceleration(x: Double, y: Double, z: Double, elapsed: Long = SystemClock.elapsedRealtime()) {
+    @Synchronized fun acceleration(x: Double, y: Double, z: Double, elapsed: Long = clock()) {
         if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
-        if (flip?.update(elapsed, z.toFloat()) == true) flipped = true
+        if (elapsed < intervalStart || elapsed < lastMotion || !elapsed.isRecentMotion(clock())) return
+        if (flip?.update(elapsed, z.toFloat()) == true) flippedAt = elapsed
         evidence.motion(elapsed)
-        if (lastMotion == 0L || elapsed - lastMotion > 3000) {
+        if (lastMotion < 0 || elapsed - lastMotion > 3000) {
             gx = x; gy = y; gz = z
         }
         val dx = x - gx; val dy = y - gy; val dz = z - gz
@@ -111,53 +130,64 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
         lastMotion = elapsed
     }
 
-    @Synchronized fun brightness(value: Float) {
-        if (!value.isFinite() || value < 0f) return
+    @Synchronized fun brightness(value: Float, elapsed: Long = clock()) {
+        if (!value.isFinite() || value < 0f || elapsed !in maxOf(intervalStart, lastLight)..clock()) return
         val reading = value.roundToInt().coerceIn(0, 1_000_000)
+        lastLight = elapsed
         lux = reading
         lights.add(reading)
     }
 
-    @Synchronized fun echo(value: Echo) {
+    @Synchronized fun echo(value: Echo, elapsed: Long = clock()) {
+        if (elapsed !in maxOf(intervalStart, lastEcho)..clock()) return
         echoCounter?.add(value)
         evidence.echo(value.movement != null)
         echo = value
-        lastEcho = SystemClock.elapsedRealtime()
-        value.movement?.let(echoes::add)
+        lastEcho = elapsed
+        value.movement?.let { lastClearEcho = lastEcho; echoes.add(it) }
         value.breaths?.let(breaths::add)
-        echoStatus = if (value.movement == null) "Weak echo · check placement and volume" else "Echo detected"
     }
 
     @Synchronized fun noise(value: Int, snoring: Boolean?) {
         noise.add(value)
         db = value
-        lastDb = SystemClock.elapsedRealtime()
+        lastDb = clock()
         if (snoring != null) checkedSnoring = true
         if (snoring == true) snore++
     }
 
-    @Synchronized fun pulse(value: HeartReading) {
-        val time = SystemClock.elapsedRealtime()
-        value.bpm?.let {
+    /** Use the time of the Bluetooth callback, even if the main thread delivered it later. */
+    @Synchronized fun pulse(value: HeartReading, elapsed: Long = clock()) {
+        if (elapsed !in intervalStart..clock()) return
+        if (value.bpm != null && elapsed >= heartPacket) {
+            heartPacket = elapsed
             if (missedContact > 0) beats.interrupt()
             missedContact = 0
-            evidence.pulse(time)
-            heart = it
-            lastPulse = time
-            pulses.add(it)
+            evidence.pulse(elapsed)
+            heart = value.bpm
+            lastPulse = elapsed
+            pulses.add(value.bpm)
+            beats.add(value, elapsed)
         }
-        value.oxygen?.let { oxygen = it; lastOxygen = time; oxygens.add(it) }
-        beats.add(value, time)
+        if (value.oxygen != null && elapsed >= lastOxygen) {
+            oxygen = value.oxygen
+            lastOxygen = elapsed
+            oxygens.add(value.oxygen)
+        }
     }
 
     /** One rejected packet breaks RR continuity. A second confirms loss of skin contact. */
-    @Synchronized internal fun noContact() {
+    @Synchronized internal fun noContact(elapsed: Long = clock()) {
+        if (elapsed !in maxOf(intervalStart, heartPacket)..clock()) return
+        heartPacket = elapsed
         evidence.pulseLost()
         missedContact = minOf(2, missedContact + 1)
         if (missedContact == 2) clearPulse()
     }
 
-    @Synchronized internal fun invalidBeats() {
+    @Synchronized internal fun invalidBeats(elapsed: Long = clock()) {
+        if (elapsed !in maxOf(intervalStart, heartPacket)..clock()) return
+        heartPacket = elapsed
         evidence.pulseLost()
         beats.interrupt()
     }
@@ -167,7 +197,7 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     }
 
     private fun clearPulse() {
-        lastPulse = 0L
+        lastPulse = -1L
         beats.interrupt()
     }
 
@@ -176,32 +206,70 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
         battery(role, null)
         if (role.acceptsHeart()) {
             missedContact = 0
+            heartPacket = clock()
             evidence.pulseLost()
             clearPulse()
         }
-        if (role != BleRole.PULSE) lastOxygen = 0
+        if (role != BleRole.PULSE) {
+            lastOxygen = clock()
+            oxygen = null
+        }
     }
 
     @Synchronized fun signals(): Signals {
-        val t = SystemClock.elapsedRealtime()
-        fun fresh(at: Long, seconds: Int = 4) = at != 0L && t - at < seconds * 1000L
-        val sonar = echo.takeIf { fresh(lastEcho) }
+        val t = clock()
+        val sonar = echo.takeIf { fresh(lastEcho, t) }
+        val status = when {
+            sonar == null -> echoStatus
+            sonar.movement == null -> "Weak echo · check placement and volume"
+            else -> "Echo detected"
+        }
         return Signals(
-            motion.takeIf { fresh(lastMotion) }, sonar?.movement, sonar?.snr, sonar?.breaths, db.takeIf { fresh(lastDb) },
-            lux, heart.takeIf { fresh(lastPulse, 15) }, oxygen.takeIf { fresh(lastOxygen, 60) },
-            beats.live(t), motionStatus, echoStatus, micStatus,
+            motion.takeIf { fresh(lastMotion, t) }, sonar?.movement, sonar?.snr, sonar?.breaths, db.takeIf { fresh(lastDb, t) },
+            lux, heart.takeIf { fresh(lastPulse, t, 15) }, oxygen.takeIf { fresh(lastOxygen, t, 60) },
+            beats.live(t), motionStatus, status, micStatus,
             if (missedContact == 2) "No skin contact · check the fit" else btStatus,
             lightStatus, oxygenStatus, sensorBattery, oximeterBattery,
         )
     }
 
+    /** Keep earlier observations in the journal, but exclude an expired channel from activity decisions. */
+    private fun partialSignals(seconds: Int): Set<SignalMetric> = buildSet {
+        addAll(evidence.take(seconds))
+        val now = clock()
+        if (motions.present && !fresh(lastMotion, now)) add(SignalMetric.MOVE)
+        if (echoes.present && !fresh(lastClearEcho, now)) add(SignalMetric.SONAR)
+        if (pulses.present && !fresh(lastPulse, now, 15)) add(SignalMetric.HEART)
+    }
+
+    /** Keep the connections open. No observation or gesture can carry over the interruption. */
+    @Synchronized internal fun discardInterval() {
+        intervalStart = clock()
+        for (values in listOf(motions, echoes, pulses, oxygens, breaths, noise, lights)) values.reset()
+        beats = BeatHistory()
+        evidence = ActivityEvidence()
+        lastMotion = -1L
+        lastEcho = -1L
+        lastClearEcho = -1L
+        lastPulse = -1L
+        lastOxygen = -1L
+        lastDb = -1L
+        missedContact = 0
+        lux = null
+        snore = 0
+        checkedSnoring = false
+        if (flip != null) watchFlips()
+    }
+
     @Synchronized fun sample(at: Long, seconds: Int, rollingHrv: Boolean = false): Sample {
+        intervalStart = clock()
+        val partial = partialSignals(seconds)
         val result = Sample(
             at, seconds, Phase.UNKNOWN,
             movement = motions.take(true), echo = echoes.take(true), db = noise.take(), lux = lights.take() ?: lux,
             bpm = pulses.take(), oxygen = oxygens.take(), rmssd = beats.take(rollingHrv),
             breaths = breaths.take(), snoreSec = snore.coerceAtMost(seconds), snoreMeasured = checkedSnoring,
-            sparse = evidence.take(seconds),
+            sparse = partial,
         )
         snore = 0
         checkedSnoring = false
@@ -253,7 +321,7 @@ internal class SensorHub(
         when (e.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> window.acceleration(e.values[0].toDouble(), e.values[1].toDouble(),
                 e.values[2].toDouble(), e.timestamp / 1_000_000)
-            Sensor.TYPE_LIGHT -> window.brightness(e.values[0])
+            Sensor.TYPE_LIGHT -> window.brightness(e.values[0], e.timestamp / 1_000_000)
         }
     }
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

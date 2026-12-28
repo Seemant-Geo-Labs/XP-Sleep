@@ -102,9 +102,13 @@ class DeviceTest {
     }
 
     @Test fun motionAndEchoUseTheirOwnCoverageBeforeClassification() {
-        val window = SensorWindow()
+        var elapsed = 1000L
+        val window = SensorWindow { elapsed }
         val now = now()
-        repeat(600) { window.acceleration(0.0, 0.0, 9.8, 1_000L + it * 50) }
+        repeat(600) {
+            window.acceleration(0.0, 0.0, 9.8)
+            elapsed += 50
+        }
         repeat(750) { window.echo(Echo(if (it < 599) 100 else null, 25, null)) }
         val all = Preferences(sonar = true)
         val motion = window.sample(now, 30)

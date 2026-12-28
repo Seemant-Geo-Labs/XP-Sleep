@@ -135,6 +135,34 @@ class AlarmTest {
         }
     }
 
+    @Test fun missingMotionCannotCompleteEitherFaceOfAFlip() {
+        for (z in listOf(9.81f, -9.81f)) {
+            val detector = FlipDetector()
+            assertFalse(detector.update(0, z))
+            assertFalse(detector.update(1001, z))
+            assertFalse(detector.update(1050, -z))
+            assertFalse(detector.update(1500, -z))
+            assertFalse(detector.update(1550, z))
+            assertFalse(detector.update(2551, z))
+            assertFalse(detector.update(3001, z))
+            assertFalse(detector.update(4001, -z))
+            assertTrue(detector.update(4451, -z))
+            assertFalse(detector.update(6451, z))
+            assertFalse(detector.update(6901, z))
+        }
+    }
+
+    @Test fun lateEventsCannotTurnAnEarlierOrientationIntoANewGesture() {
+        val detector = FlipDetector()
+        assertFalse(detector.update(1500, 9f))
+        assertFalse(detector.update(1950, 9f))
+        assertFalse(detector.update(800, -9f))
+        assertFalse(detector.update(1250, -9f))
+        assertFalse(detector.update(2000, -9f))
+        assertFalse(detector.update(2449, -9f))
+        assertTrue(detector.update(2450, -9f))
+    }
+
     @Test fun flipToSnoozeRequiresStableOppositeFaces() {
         val detector = FlipDetector()
         assertFalse(detector.update(0, 0f))
