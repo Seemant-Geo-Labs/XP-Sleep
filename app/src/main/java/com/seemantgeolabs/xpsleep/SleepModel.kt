@@ -80,7 +80,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
         private set
     internal var requestingPermissions = false
     internal var shortcutStart by mutableStateOf<TrackingShortcut?>(null)
-    var napShortcut by mutableStateOf(false)
+    internal var timerReview by mutableStateOf<TimerReview?>(null)
     var openBedside by mutableStateOf(false)
     var userAction by mutableStateOf<(() -> Unit)?>(null)
     private var startTime = 0L
@@ -118,6 +118,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
         val hadEditor = editingAlarm
         openingLauncher = false
         shortcutStart = null
+        timerReview = null
         if (pages.last() != route) {
             timelineRequest = null
             userAction = null
@@ -162,7 +163,9 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
             "journal" -> home(Page.JOURNAL)
             "trends" -> home(Page.TRENDS)
             "add_alarm" -> { home(Page.ALARMS); go(Page.ALARM_EDIT) }
-            "nap" -> { home(); napShortcut = true }
+            "nap" -> { home(); timerReview = TimerReview.NAP }
+            "goal_alarm" -> { home(); timerReview = TimerReview.GOAL }
+            "bedtime" -> { home(); go(Page.GOALS) }
             "sounds" -> home(Page.SOUNDS)
             "detail" -> intent.getStringExtra("id")?.takeIf { it.isId() }?.let { report(it) }
         }
@@ -193,7 +196,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
     }
 
     fun afterTracking(id: String) {
-        if (route.page != Page.SLEEP || napShortcut || shortcutStart != null || startRequest != null) return
+        if (route.page != Page.SLEEP || timerReview != null || shortcutStart != null || startRequest != null) return
         val data = library.value
         if (data.active != null || data.history.none { it.id == id }) return
         when (data.prefs.screens.morning) {
@@ -235,7 +238,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
         val wasTimer = library.value.prefs.timerOnly
         val prefs = store.configure(change)
         clock.setBedtime(prefs)
-        if (wasTimer != prefs.timerOnly) SleepWidget.refresh(context)
+        if (wasTimer != prefs.timerOnly) HomeWidget.refresh(context)
     })
 
     internal fun requestStart(
@@ -284,7 +287,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
             store.end(cp.run.id, result)
             cp.run.napAlarmId?.let { clock.finishNap(it, discard) }
             saved = result?.night?.id
-        }) { SleepWidget.refresh(context); saved?.let(::report) }
+        }) { HomeWidget.refresh(context); saved?.let(::report) }
     }
 
     fun save(session: Session, original: Session?, exit: Boolean = true) {
@@ -442,7 +445,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
                 "Allow alarms and reminders before restoring alarms."
             }
             added = store.applyBatch(pending, options, expected ?: clock.book.alarms, current.original)
-            if (options.preferences) SleepWidget.refresh(context)
+            if (options.preferences) HomeWidget.refresh(context)
         }, failed = { importError = it }) {
             cancelImport()
             if (options.preferences || options.alarms) cleanAudio()

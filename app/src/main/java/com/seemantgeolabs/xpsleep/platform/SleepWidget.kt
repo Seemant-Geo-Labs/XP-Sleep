@@ -1,9 +1,6 @@
 package com.seemantgeolabs.xpsleep.platform
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.text.format.DateFormat
 import android.widget.RemoteViews
@@ -15,37 +12,15 @@ import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
 import com.seemantgeolabs.xpsleep.ui.stamp
 import java.time.LocalDate
-import kotlin.concurrent.thread
 
 /** The launcher receives only schedule and tracking state, never journal or sensor data. */
-class SleepWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        if (!context.unlocked()) return
-        val result = goAsync()
-        thread(name = "XP widget") {
-            try {
-                val snapshot = runCatching { SleepStore.get(context).trackingState() }.getOrNull()
-                manager.updateAppWidget(ids, views(context, snapshot))
-            } finally { result.finish() }
-        }
-    }
+class SleepWidget : HomeWidget() {
+    override fun render(context: Context, library: Library?) = views(context, library)
 
     companion object {
         const val START_ALIAS = "com.seemantgeolabs.xpsleep.WidgetTracking"
 
-        fun refresh(context: Context) {
-            if (!context.unlocked()) return
-            runCatching {
-                val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, SleepWidget::class.java))
-                if (ids.isNotEmpty()) manager.updateAppWidget(ids, views(context))
-            }
-        }
-
-        fun views(context: Context): RemoteViews =
-            views(context, SleepStore.get(context).state.value.takeIf { it.ready })
-
-        private fun views(context: Context, library: Library?): RemoteViews {
+        fun views(context: Context, library: Library? = SleepStore.get(context).state.value.takeIf { it.ready }): RemoteViews {
             val clock = AlarmClock.get(context)
             val state = clock.book
             val hide = state.privacyScreen || library?.prefs?.privacyScreen != false
@@ -66,6 +41,7 @@ class SleepWidget : AppWidgetProvider() {
             val action = if (button.starts) PendingIntent.getActivity(context, 612, button.intent(context), PI_FLAGS)
             else context.openApp()
             return RemoteViews(context.packageName, R.layout.sleep_widget).apply {
+                setTextViewText(R.id.widget_label, context.getString(if (hide) R.string.widget_alarm_name else R.string.widget_next))
                 setTextViewText(R.id.widget_when, text)
                 setTextViewText(R.id.widget_tracking, context.getString(button.label))
                 setOnClickPendingIntent(R.id.widget_alarm, context.openApp(if (!hide && planned == null) "add_alarm" else "alarms"))

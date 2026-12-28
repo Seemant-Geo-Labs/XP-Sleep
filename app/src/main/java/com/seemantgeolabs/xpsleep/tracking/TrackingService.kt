@@ -197,7 +197,7 @@ class TrackingService : Service() {
         }
         live.value = current.tick(current.time())
         foreground(current.run)
-        if (intent.action == PAUSE) SleepWidget.refresh(this)
+        if (intent.action == PAUSE) HomeWidget.refresh(this)
     }
 
     private fun startTracking(intent: Intent?, waited: Boolean = false) {
@@ -262,7 +262,7 @@ class TrackingService : Service() {
             runCatching { SoundService.start(this, run.prefs) }
         }
         live.value = snapshot
-        SleepWidget.refresh(this)
+        HomeWidget.refresh(this)
         runTimer(engine)
     }
 
@@ -272,7 +272,7 @@ class TrackingService : Service() {
         notifications().cancel(BED_ID)
         ServiceCompat.startForeground(this, TRACK_ID, watch.notification(), types)
         updateWait(watch.window.id)
-        SleepWidget.refresh(this)
+        HomeWidget.refresh(this)
     }
 
     private fun updateWait(id: String?, screenOn: Boolean = false, cancel: Boolean = false) {
@@ -320,7 +320,7 @@ class TrackingService : Service() {
         }
         live.value = engine.tick(at)
         if (changed || shift != engine.run.clockShift) foreground(engine.run)
-        if (changed) SleepWidget.refresh(this)
+        if (changed) HomeWidget.refresh(this)
     }
 
     private fun canAutoStart(prefs: Preferences, alreadyActive: Boolean, smart: Boolean): Boolean {
@@ -424,7 +424,7 @@ class TrackingService : Service() {
         tracker?.close()
         if (live.value.starting || live.value.waiting != null) live.value = Live()
         if (live.value.running != null) live.value = Live(error = "Tracking stopped. Your saved readings are available.")
-        SleepWidget.refresh(this)
+        HomeWidget.refresh(this)
         if (lock?.isHeld == true) lock?.release()
         super.onDestroy()
     }

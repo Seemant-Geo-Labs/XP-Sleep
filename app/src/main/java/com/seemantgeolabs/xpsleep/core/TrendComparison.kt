@@ -53,7 +53,7 @@ internal fun Trends.tagReadings(tag: String): List<TagReading> {
     }
 }
 
-private fun TrendMetric.nightMean(days: List<DayTotal>): PeriodMean? {
+internal fun TrendMetric.nightMean(days: List<DayTotal>): PeriodMean? {
     val values = if (this == TrendMetric.SLEEP) days.map { requireNotNull(it.main).sleepSec / 60.0 }
         else days.mapNotNull(::reading)
     return meanOf(values, 2)

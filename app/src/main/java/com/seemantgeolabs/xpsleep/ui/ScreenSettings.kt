@@ -13,6 +13,9 @@ import androidx.compose.ui.platform.LocalContext
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.addSleepTile
+import com.seemantgeolabs.xpsleep.platform.BedtimeWidget
+import com.seemantgeolabs.xpsleep.platform.SleepWidget
+import com.seemantgeolabs.xpsleep.platform.pinWidget
 
 @Composable
 fun ScreenSettings(vm: SleepModel, options: ScreenOptions) {
@@ -36,8 +39,20 @@ fun ScreenSettings(vm: SleepModel, options: ScreenOptions) {
             update { it.copy(alarmOrder = order) }
         }
         QuickSettings(vm)
+        Widgets(vm)
         Gap()
     }
+}
+
+@Composable
+private fun Widgets(vm: SleepModel) {
+    val context = LocalContext.current
+    Section("Home screen widgets")
+    Hint("Check your next alarm and start tracking, or see your next bedtime and review a goal alarm or nap. Hide screen contents keeps times and session details off both widgets.")
+    Gap()
+    Secondary("Add alarms and tracking", Icons.Rounded.Add) { context.pinWidget(SleepWidget::class.java, vm::show) }
+    Gap(8)
+    Secondary("Add bedtime and timers", Icons.Rounded.Add) { context.pinWidget(BedtimeWidget::class.java, vm::show) }
 }
 
 @Composable

@@ -15,6 +15,19 @@ enum class VibrationPattern(val label: String, private vararg val times: Long) {
 
 private val builtIn = listOf(Tone.CHIME, Tone.BIRDS, Tone.TIDE, Tone.PULSE, Tone.HARP, Tone.FLUTE)
 
+@Serializable
+enum class WakeBeat(val hz: Int) { OFF(0), HZ20(20), HZ40(40) }
+
+internal val Tone.supportsBeat get() = this == Tone.SHUFFLE || this in builtIn
+
+internal val Alarm.soundLabel get() =
+    if (options.beat == WakeBeat.OFF) tone.label else "${tone.label} · ${options.beat.hz} Hz"
+
+internal fun Alarm.withSound(sound: Tone, file: String = "") = copy(
+    tone = sound, audioUri = file, vibrate = vibrate || sound == Tone.SILENT,
+    options = if (sound.supportsBeat) options else options.copy(beat = WakeBeat.OFF),
+)
+
 /** The same occurrence keeps its tone if Android restarts alarm playback. */
 fun Ring.playbackTone(): Tone {
     val tone = due.alarm.tone

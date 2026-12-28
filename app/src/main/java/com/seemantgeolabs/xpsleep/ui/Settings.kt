@@ -207,7 +207,7 @@ private fun CheckNextAlarm(vm: SleepModel, access: AlarmAccess, due: Due) {
     val alarm = due.alarm
     val output = if (alarm.tone == Tone.SILENT) alarm.tone.label else {
         val vibration = if (alarm.vibrate && access.vibrator) " · vibration" else ""
-        "${alarm.tone.label} · ${alarm.volume}%$vibration"
+        "${alarm.soundLabel} · ${alarm.volume}%$vibration"
     }
     val edit: (() -> Unit)? = if (alarm.kind == AlarmKind.REGULAR) ({ vm.go(Page.ALARM_EDIT, alarm.id) }) else null
     ListRow(Icons.Rounded.Alarm, "Next alarm · ${timeLabel(due.at)}", output, onClick = edit)

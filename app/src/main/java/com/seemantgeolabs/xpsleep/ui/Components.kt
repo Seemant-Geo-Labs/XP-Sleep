@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import java.time.LocalDate
@@ -218,20 +217,5 @@ fun Context.appSettings(action: String = Settings.ACTION_APPLICATION_DETAILS_SET
     val intent = Intent(action, "package:$packageName".toUri())
     runCatching { startActivity(intent) }.onFailure {
         runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri())) }
-    }
-}
-
-@Composable
-fun Tags(selected: List<String>, options: List<String>, onSelected: (List<String>) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (options + selected).distinctBy(String::lowercase).forEach { tag ->
-            val match = selected.firstOrNull { it.equals(tag, true) }
-            val chosen = match != null
-            FilterChip(chosen, {
-                onSelected(if (match != null) selected - match else (selected + tag).take(32))
-            }, label = { Text(tag, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                enabled = chosen || selected.size < 32,
-                leadingIcon = if (chosen) ({ Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }) else null)
-        }
     }
 }

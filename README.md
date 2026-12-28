@@ -31,11 +31,14 @@ Use **Pause** until you’re ready to resume, or **Pause for** to take a 5, 10, 
 
 For a shortcut, open **Settings → Home and mornings → Add Quick Settings tile** on Android 13 or later. You can also edit Quick Settings and drag in **XP-Sleep**, or add the home screen widget. Tap **Start sleep tracking** or **Start sleep timer** to open the app and start. During a session, the shortcut opens the controls. After an interruption it opens recovery. A locked phone or **Hide screen contents** requires you to review the session in the app.
 
+Under **Home and mornings → Home screen widgets**, choose **Alarms and tracking** for the next alarm and a tracking button. **Bedtime and timers** shows your next scheduled bedtime. Tap the date to change the schedule, or review a **Goal alarm** or **Nap timer** before starting. If your launcher doesn’t offer to add a widget, touch and hold the home screen and choose **Widgets → XP-Sleep**. **Hide screen contents** conceals times and session status on both widgets.
+
 ### Wind down
 
 Open **Sounds** for guided breathing, a sound mixer or a playlist. You can also start and stop playback from the tracking screen. Dream cues use quiet periods; they cannot identify REM. Snore cues depend on repeated detections.
 
 - **Sound mixer:** Combine rain, ocean, noise and other sounds generated on the phone. Save up to 12 mixes. Changing the mix during playback keeps the timer running.
+- **Binaural tones:** The mixer offers a 2 Hz difference (210 and 212 Hz) and a 4 Hz difference (180 and 184 Hz). Each layer has its own level. The effect needs separate channels for each ear. Keep the volume low and disconnect headphones before using sonar.
 - **Local files → Add audio files:** Choose up to 12 songs, stories or other audio files on the phone. Move tracks up to change their order. Tap a track to start there or skip to it. Turn on **Repeat playlist** to loop. Stop playback to edit the list or switch sources.
 - **Playback volume:** The mixer and playlist remember separate levels. Both use your phone’s current media volume. Start low. Wake-up alarms use the alarm volume.
 - **Fade out after:** Choose a timer or **Until stopped**. Changing the timer counts from now and keeps your place in the track. A playlist stops after its last file unless repeat is on. An alarm, the end of tracking or battery reserve stops playback.
@@ -55,6 +58,7 @@ The goal alarm keeps counting through pauses and phone clock changes. Earlier al
 - Open **Next 7 days** to skip or move a single occurrence. Use **Date exceptions** to add, move or skip up to 60 dates per repeating alarm. A scheduled break takes priority. A separate **Bedtime reminder** lets a recurring nap or shift have its own duration and notice period.
 - Under an alarm’s **Bedtime reminder**, choose **Custom** for a fixed duration, **Nightly goal** to follow schedule changes, or **Smart bedtime** to allow for settling time, the smart wake-up window and up to 45 minutes of extra rest. Timer only skips the first two allowances. After three eligible days in the last five, XP-Sleep can suggest extra time based on the average daily shortfall. You choose whether to use it. Journal edits never change a reminder or move an alarm.
 - Choose a tone, shuffle six built-in sounds, pick a local audio file or use vibration alone. Try a vibration pattern, set the ringing duration and configure gradual volume, vibration timing, a sunrise screen, snooze limits, dismissal tasks, follow-up checks and backup attempts. Test a task with the lights low before using it overnight.
+- **Sound and light → Binaural tones** can add a quiet 20 or 40 Hz stereo difference under a built-in alarm sound. Both channels still play your chosen alarm. Selecting an audio file, the system alarm or vibration alone turns the effect off. Backup alarms always use plain Pulse. Test the output on your phone: Android may route alarms to its speakers.
 - Under **Dismissal task**, choose one task or add up to two more. A QR code or NFC tag can be the first step. Complete the tasks in order to reveal **Dismiss alarm**. **Hold to dismiss** adds a long press. Use **Emergency stop** if a task becomes unsafe or unavailable.
 - **Offer lower volume** adds a **Lower sound** button while you solve a task. Tap it once to reduce playback to a quarter of its current level for up to 30 seconds. The last five seconds, vibration, backup alarms and phone volume stay unchanged.
 - Under **After ringing**, choose whether dismissing this alarm ends tracking or keeps it running. The default follows your sleep schedule. One-time alarms can remove themselves from the list when they ring. Snoozes, backups and wake-up checks keep working.
@@ -72,6 +76,8 @@ The goal alarm keeps counting through pauses and phone clock changes. Earlier al
 
 Use **Journal → Manage tags** to rename or remove a tag, or enter the name of another tag to merge them. Review the entry count before confirming. The change applies to favorites and the whole journal, including naps and entries left out of Trends. Notes, dream text and automatic tagging rules stay unchanged. In Journal, search for `#walk` to find tags alone or `walk` to include notes and dreams.
 
+Select a tag and tap **Set tag counts** to record quantities before, during or after sleep. For example, `#caffeine_3x` can mean three cups. A plain `#caffeine` counts as one, `#caffeine_0x` records none and a missing tag leaves the quantity unanswered. Use the same unit each time. **Trends → Tags and sleep → Tag counts** compares averages for counts with at least two main nights each. It skips nights with conflicting counts. The ordinary tag filter, comparisons and bulk edits still use the exact label, including the suffix.
+
 In a report, open **Sensor readings → Compare readings** to inspect two signals at the same time, such as pulse and movement or oxygen and breathing. Each chart uses its own range. Tap a chart, step between readings or jump to the highest and lowest values. The median uses only intervals with readings. A blank section cannot tell you whether breathing stopped.
 
 Zoom into 15 minutes or an hour for a closer look. The marks at the top of the chart show event times. Use the event arrows to check the readings at a marker, sound or alarm. A pause or gap shows no reading. Ranges and medians still describe the full session.
@@ -87,6 +93,10 @@ XP-Sleep keeps sparse readings on the chart. For activity estimates it requires 
 **Trends** includes naps in daily totals. Scores, ratings, timing, tag comparisons and sensor averages use the longest main sleep per day. The sleep windows view compares consecutive nights by their shared local clock time in bed. A quiet HRV comparison needs five continuous minutes of quiet RMSSD readings in each half of a session. It shows how the two averages differ; it cannot determine recovery.
 
 Choose **Compare trends** to line up two charts by date, such as bedtime and morning rating. Each chart shows all available readings on its own scale. Tap either chart or use the slider to inspect a day. The arrows jump between dates with both readings. **Same-day averages** uses only those dates and needs at least two.
+
+**Morning rating patterns** plots how rested you felt against bedtime, sleep length or wake time. Choose all days, workdays or free days. Tap a dot or step through the dates to open a report. Each dot uses the longest main sleep on one matching sleep day. Zero stars counts; unanswered ratings stay out. Clock times use the recorded zone and wrap across midnight.
+
+The line shows the average change in stars per hour from a least-squares fit. It needs seven rated nights, an hour of spread and at least 30 minutes of spread after removing both extremes. For clock times, the observations must fit within less than 12 hours. XP-Sleep hides the line if removing one night can erase or reverse its direction. A pattern describes your recorded nights. It cannot predict the best bedtime for you.
 
 Under **Tags and sleep**, open a tag to compare nights with and without it. Choose a measure to see each group’s average, the number of nights and the difference. Each group needs at least two readings. A tag on a nap stays with that nap. Clear the tag filter to see these comparisons.
 

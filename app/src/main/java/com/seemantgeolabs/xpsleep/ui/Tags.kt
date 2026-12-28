@@ -1,15 +1,17 @@
 package com.seemantgeolabs.xpsleep.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
@@ -18,6 +20,45 @@ import com.seemantgeolabs.xpsleep.core.*
 fun tagSuggestions(vm: SleepModel): List<String> {
     val data by vm.library.collectAsStateWithLifecycle()
     return remember(data.prefs.favoriteTags, data.history) { suggestedTags(data.prefs.favoriteTags, data.history) }
+}
+
+@Composable
+internal fun Tags(selected: List<String>, options: List<String>, onSelected: (List<String>) -> Unit) {
+    val selection = remember(selected, options) { TagSelection(selected, options) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (tag in selection.options) {
+            val chosen = tag.label in selected
+            FilterChip(chosen, {
+                onSelected(if (chosen) selected - tag.label else selected + tag.label)
+            }, label = { Text(tag.display, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                enabled = chosen || selected.size < 32,
+                leadingIcon = if (chosen) ({ Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }) else null)
+        }
+    }
+    if (selected.isEmpty()) return
+    var counting by rememberSaveable { mutableStateOf(false) }
+    TextButton({ counting = !counting }, contentPadding = PaddingValues(0.dp)) {
+        Text("Set tag counts")
+        Icon(if (counting) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
+    }
+    if (counting) {
+        Hint("Count cups, sessions or another unit you choose. Use the same unit each time. Zero means none.")
+        for (tag in selection.chosen) CountControl(selection, tag, onSelected)
+        Gap(8)
+    }
+}
+
+@Composable
+private fun CountControl(selection: TagSelection, tag: TagCount, apply: (List<String>) -> Unit) {
+    val down = selection.adjust(tag, tag.amount - 1)
+    val up = selection.adjust(tag, tag.amount + 1)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(tag.name, Modifier.weight(1f), style = face.bodyLarge)
+        PaddedIcon(Icons.Rounded.Remove, "Decrease count for ${tag.name}", down != null) { down?.let(apply) }
+        Text("×${tag.amount}", style = face.titleMedium, color = palette.primary)
+        PaddedIcon(Icons.Rounded.Add, "Increase count for ${tag.name}", up != null) { up?.let(apply) }
+    }
+    if (down == null && up == null) Hint("Use one count per tag and leave room for the suffix, such as _3x.")
 }
 
 @Composable

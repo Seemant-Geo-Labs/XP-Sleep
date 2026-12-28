@@ -11,6 +11,19 @@ import com.seemantgeolabs.xpsleep.alarms.vibrator
 import com.seemantgeolabs.xpsleep.core.*
 
 @Composable
+internal fun WakeTones(alarm: Alarm, change: (Alarm) -> Unit) {
+    val selected = alarm.options.beat
+    Gap()
+    Text("Binaural tones", style = face.titleMedium)
+    Choices(WakeBeat.entries, selected, { if (it == WakeBeat.OFF) "No beat" else "${it.hz} Hz" }) {
+        change(alarm.copy(options = alarm.options.copy(beat = it)))
+    }
+    if (selected != WakeBeat.OFF) {
+        Hint("Adds quiet 180 and ${180 + selected.hz} Hz tones under your alarm. The effect needs separate left and right channels. Test the alarm on your phone.")
+    }
+}
+
+@Composable
 fun VibrationSettings(alarm: Alarm, change: (Alarm) -> Unit) {
     val context = LocalContext.current
     val motor = remember(context) { context.vibrator() }

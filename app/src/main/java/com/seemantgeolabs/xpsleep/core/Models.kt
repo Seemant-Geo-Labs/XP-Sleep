@@ -134,12 +134,6 @@ data class Preferences(
         repeat = RepeatRule(), snoozedMin = 0, stopSnoozeAt = null)
 }
 
-val SOUNDS = linkedMapOf(
-    "rain" to "Rain", "surf" to "Ocean", "fire" to "Campfire", "forest" to "Crickets",
-    "fan" to "Fan", "brown" to "Brown noise", "pink" to "Pink noise", "white" to "White noise",
-    "chimes" to "Wind chimes", "beat" to "Binaural tones",
-)
-
 @Serializable
 enum class Source { TRACKED, MANUAL, SLEEP_AS_ANDROID, TIMER }
 

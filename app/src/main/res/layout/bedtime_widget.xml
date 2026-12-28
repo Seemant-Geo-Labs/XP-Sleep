@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:padding="12dp" android:background="@drawable/widget_background">
+    <LinearLayout
+        android:id="@+id/widget_bedtime" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:minHeight="48dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:paddingHorizontal="8dp">
+        <TextView
+            android:id="@id/widget_label"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textColor="@color/widget_hint"
+            android:textSize="14sp" android:text="@string/widget_bed_name" />
+        <TextView
+            android:id="@id/widget_when"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/widget_text" android:maxLines="1"
+            android:textSize="23sp" android:textStyle="bold" android:text="@string/tile_open" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="8dp">
+        <TextView
+            android:id="@+id/widget_goal" style="@style/WidgetAction"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:text="@string/widget_goal" />
+        <TextView
+            android:id="@+id/widget_nap" style="@style/WidgetAction"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginStart="8dp" android:background="@null"
+            android:text="@string/shortcut_nap" android:textColor="@color/widget_mint" />
+    </LinearLayout>
+</LinearLayout>

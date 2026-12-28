@@ -83,7 +83,7 @@ class AlarmClock internal constructor(
         alarmReminders()
         refreshChecks()
         notifyProblem()
-        SleepWidget.refresh(context)
+        HomeWidget.refresh(context)
         outcome.rejected?.let { throw ScheduleRejected(it) }
     }
 

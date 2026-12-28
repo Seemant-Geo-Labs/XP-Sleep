@@ -142,7 +142,7 @@ fun AlarmFolds(vm: SleepModel, a: Alarm, defaults: Boolean, pick: (() -> Unit)?,
     Fold(Icons.Rounded.WbSunny, "Smart wake-up", if (a.smartMin == 0) "Off" else "${a.smartMin} min early") {
         SmartSettings(a, defaults, change)
     }
-    Fold(Icons.Rounded.VolumeUp, "Sound and light", a.tone.label) { AlarmAudio(a, pick, change) }
+    Fold(Icons.Rounded.VolumeUp, "Sound and light", a.soundLabel) { AlarmAudio(a, pick, change) }
     Fold(Icons.Rounded.Snooze, "Snooze and wake-up check", snooze + check) { Snoozing(a, change) }
     Fold(Icons.Rounded.Psychology, "Dismissal task", a.taskLabel) { TaskSettings(a, change) }
     Fold(Icons.Rounded.NotificationsActive, "Backup alarm", safety) {

@@ -106,11 +106,20 @@ private fun Shortcuts(vm: SleepModel, data: Library) {
     LaunchedEffect(vm.shortcutStart) {
         val action = vm.shortcutStart ?: return@LaunchedEffect
         vm.shortcutStart = null
-        if (!vm.napShortcut) vm.requestStart(shortcut = action)
+        if (vm.timerReview == null) vm.requestStart(shortcut = action)
     }
-    if (vm.napShortcut) {
-        if (data.active == null) NapDialog(vm) { vm.napShortcut = false }
-        else LaunchedEffect(Unit) { vm.napShortcut = false; vm.show("Finish the current session before starting a nap.") }
+    val review = vm.timerReview ?: return
+    val clock by vm.clock.state.collectAsStateWithLifecycle()
+    val close = { vm.timerReview = null }
+    when {
+        review == TimerReview.GOAL && clock.alarms.any { it.kind == AlarmKind.GOAL } ->
+            LaunchedEffect(review) { vm.home(Page.ALARMS) }
+        data.active != null -> LaunchedEffect(review) {
+            close()
+            vm.show("Finish the current session before starting another.")
+        }
+        review == TimerReview.NAP -> NapDialog(vm, close = close)
+        else -> GoalAlarmDialog(vm, clock, emptyList(), close)
     }
 }
 

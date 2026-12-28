@@ -2,6 +2,15 @@ package com.seemantgeolabs.xpsleep.core
 
 import kotlinx.serialization.Serializable
 
+/** Saved mixes use stable keys. Only the audio renderer uses the layer order. */
+internal enum class SoundLayer(val key: String, val label: String) {
+    RAIN("rain", "Rain"), SURF("surf", "Ocean"), FIRE("fire", "Campfire"), FOREST("forest", "Crickets"),
+    FAN("fan", "Fan"), BROWN("brown", "Brown noise"), PINK("pink", "Pink noise"), WHITE("white", "White noise"),
+    CHIMES("chimes", "Wind chimes"), BEAT4("beat", "Binaural tones · 4 Hz"), BEAT2("beat2", "Binaural tones · 2 Hz"),
+}
+
+val SOUNDS = SoundLayer.entries.associate { it.key to it.label }
+
 val soundPresets = mapOf(
     "Rainy cabin" to mapOf("rain" to 55, "fire" to 29, "brown" to 20),
     "Night beach" to mapOf("surf" to 62, "forest" to 18),

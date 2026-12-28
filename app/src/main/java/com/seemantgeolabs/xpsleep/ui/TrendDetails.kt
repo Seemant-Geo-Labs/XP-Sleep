@@ -170,6 +170,7 @@ fun Consistency(rhythm: Rhythm) {
 @Composable
 fun TagInsights(data: Trends) {
     Section("Tags and sleep")
+    TagCountInsights(data)
     val tags = data.tags
     if (tags.isEmpty()) {
         Hint("Log two nights with the same tag and two without it to compare sleep duration.")

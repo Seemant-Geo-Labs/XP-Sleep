@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.core.net.toUri
 import com.seemantgeolabs.xpsleep.core.Alarm
 import com.seemantgeolabs.xpsleep.core.Tone
+import com.seemantgeolabs.xpsleep.core.WakeBeat
 import com.seemantgeolabs.xpsleep.platform.readableAudio
 import java.io.Closeable
 import kotlin.concurrent.thread
@@ -27,7 +28,7 @@ class Player(
     ).setAudioAttributes(attributes).setOnAudioFocusChangeListener {
         if (alarm == null && it < 0) onLost()
     }.build()
-    private val synth = Synthesis(alarm?.tone)
+    private val synth = Synthesis(alarm?.tone, alarm?.options?.beat ?: WakeBeat.OFF)
     @Volatile private var playing = false
     private var worker: Thread? = null
     private var media: AudioFile? = null

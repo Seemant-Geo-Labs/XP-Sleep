@@ -8,6 +8,8 @@ import com.seemantgeolabs.xpsleep.R
 import com.seemantgeolabs.xpsleep.data.Library
 import com.seemantgeolabs.xpsleep.tracking.Live
 
+internal enum class TimerReview { NAP, GOAL }
+
 internal enum class TrackingShortcut(@StringRes val label: Int, val starts: Boolean = false, val active: Boolean = false) {
     OPEN(R.string.tile_open),
     TRACK(R.string.widget_track, starts = true),

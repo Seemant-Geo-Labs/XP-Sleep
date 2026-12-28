@@ -12,6 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seemantgeolabs.xpsleep.Page
@@ -27,7 +30,7 @@ private val mixIcons = mapOf(
     "rain" to Icons.Rounded.WaterDrop, "fire" to Icons.Rounded.LocalFireDepartment, "surf" to Icons.Rounded.Waves,
     "brown" to Icons.Rounded.GraphicEq, "pink" to Icons.Rounded.Equalizer, "white" to Icons.Rounded.Grain,
     "chimes" to Icons.Rounded.Notifications, "beat" to Icons.Rounded.Headphones, "fan" to Icons.Rounded.Air,
-    "forest" to Icons.Rounded.Forest,
+    "forest" to Icons.Rounded.Forest, "beat2" to Icons.Rounded.Headphones,
 )
 
 @Composable
@@ -166,7 +169,7 @@ private fun Mixer(selected: Map<String, Int>, adjust: (Map<String, Int>) -> Unit
             adjust(if (value == 0) selected - key else selected + (key to value))
         }
     }
-    Hint("Binaural tones play 180 Hz and 184 Hz in separate channels. Use stereo headphones for that effect. Disconnect headphones for sonar.")
+    Hint("The 4 Hz pair plays 180 and 184 Hz. The 2 Hz pair plays 210 and 212 Hz. Use stereo headphones to hear the effect. Disconnect them for sonar.")
 }
 
 @Composable
@@ -220,7 +223,9 @@ private fun SoundSlider(id: String, name: String, level: Int, update: (Int) -> U
         Text(name, Modifier.weight(1f), style = face.titleMedium)
         Text(if (value > 0) "$value%" else "Off", style = face.labelMedium, color = palette.onSurfaceVariant)
     }
-    Slider(value.toFloat(), { dragging = it.roundToInt() }, valueRange = 0f..100f,
+    Slider(value.toFloat(), { dragging = it.roundToInt() },
+        modifier = Modifier.semantics { contentDescription = "$name level"; stateDescription = if (value == 0) "Off" else "$value%" },
+        valueRange = 0f..100f,
         onValueChangeFinished = { dragging?.let(update); dragging = null })
 }
 

@@ -79,7 +79,7 @@ class PlatformTest {
             if (store.state.value.active?.id == run.id) store.end(run.id, null)
             clock.remove(alarm.id)
             clock.setBedtime(prefs)
-            SleepWidget.refresh(context)
+            HomeWidget.refresh(context)
         }
     }
 

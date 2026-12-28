@@ -196,7 +196,7 @@ private fun AlarmForm(vm: SleepModel, original: Alarm, existing: Boolean, defaul
     var delete by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
     val change: (Alarm) -> Unit = { a = it; error = "" }
-    val audio = rememberAlarmPicker(vm.audioDraft, original.id, { change(a.copy(tone = Tone.LOCAL, audioUri = it)) }) {
+    val audio = rememberAlarmPicker(vm.audioDraft, original.id, { change(a.withSound(Tone.LOCAL, it)) }) {
         error = "Couldn’t keep access to that file. Your sound is unchanged. Choose another file on this phone."
     }
     Column(Modifier.fillMaxSize()) {
@@ -309,10 +309,11 @@ private fun rememberAlarmPicker(draft: AudioDraft, id: String, apply: (String) -
 private fun AlarmTone(a: Alarm, pick: () -> Unit, change: (Alarm) -> Unit) {
     Choices(Tone.entries, a.tone, { it.label }) { tone ->
         if (tone == Tone.LOCAL) pick()
-        else change(a.copy(tone = tone, audioUri = "", vibrate = a.vibrate || tone == Tone.SILENT))
+        else change(a.withSound(tone))
     }
     if (a.tone == Tone.LOCAL) AlarmFileHint(a.audioUri)
     if (a.tone == Tone.SHUFFLE) Hint("Each alarm picks one of six built-in sounds. Backup alarms always use Pulse.")
+    if (a.tone.supportsBeat) WakeTones(a, change)
 }
 
 @Composable

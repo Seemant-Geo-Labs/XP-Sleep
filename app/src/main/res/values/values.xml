@@ -6,6 +6,12 @@
     <string name="shortcut_sounds">Wind down</string>
     <string name="shortcut_journal">Journal</string>
     <string name="widget_next">Next alarm</string>
+    <string name="widget_alarm_name">Alarms and tracking</string>
+    <string name="widget_alarm_detail">See your next alarm and start or review a session.</string>
+    <string name="widget_bed_name">Bedtime and timers</string>
+    <string name="widget_bed_detail">Check your next bedtime and review a goal alarm or nap.</string>
+    <string name="widget_bedtime">Bedtime · %1$s</string>
+    <string name="widget_goal">Goal alarm</string>
     <string name="widget_set_alarm">Set alarm</string>
     <string name="widget_track">Start sleep tracking</string>
     <string name="widget_timer">Start sleep timer</string>
@@ -19,6 +25,19 @@
     <string name="widget_denied">Check alarm access</string>
     <string name="tile_open">Open Sleep</string>
     <color name="sky">#101C33</color>
+    <color name="widget_text">#F0F4FF</color>
+    <color name="widget_hint">#B3C2D9</color>
+    <color name="widget_mint">#9DE5D6</color>
+    <color name="widget_ink">#073931</color>
+    <style name="WidgetAction">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">2</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:background">@drawable/widget_button</item>
+    </style>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/sky</item>
         <item name="android:colorAccent">#9EE5D8</item>

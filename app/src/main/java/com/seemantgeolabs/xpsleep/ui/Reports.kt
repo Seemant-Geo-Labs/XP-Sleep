@@ -234,7 +234,8 @@ fun TrendsScreen(vm: SleepModel, history: List<Night>) {
         GoalLink(vm, prefs.personalGoal)
         MilestoneSummary(index, prefs.goalMin, today)
         if (data.logged.isEmpty()) {
-            if (LocalSearchTarget.current == "Tags and sleep") TagInsights(data)
+            if (LocalSearchTarget.current in listOf("Tags and sleep", "Tag counts")) TagInsights(data)
+            if (LocalSearchTarget.current == RATING_PATTERNS) RatingPatterns(data) { vm.go(Page.DETAIL, it) }
             return@AdaptiveBody
         }
         Section("Your patterns")
@@ -247,6 +248,7 @@ fun TrendsScreen(vm: SleepModel, history: List<Night>) {
         data.pulse?.let { StatLine("Heart rate", "$it bpm") }
         data.snoreSec?.let { StatLine("Mean likely snoring", secondsText(it)) }
         SleepBalance(data)
+        RatingPatterns(data) { vm.go(Page.DETAIL, it) }
         WeekPattern(data)
         Timing(data)
         SleepWindows(data) { vm.go(Page.DETAIL, it) }

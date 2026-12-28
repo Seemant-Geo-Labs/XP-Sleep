@@ -46,6 +46,7 @@ data class WakeOptions(
     val extraTasks: List<Challenge> = emptyList(),
     val lowerDuringTask: Boolean = false,
     val check: WakeCheck = WakeCheck(),
+    val beat: WakeBeat = WakeBeat.OFF,
 ) {
     val hasReminder get() = bedtimeRule != BedtimeRule.CUSTOM || durationMin > 0
 
@@ -150,6 +151,7 @@ data class Alarm(
     private fun validatePlayback() {
         require(smartMin in 0..120 && volume in 1..100 && fadeSec in 0..600)
         require(tone != Tone.SILENT || vibrate)
+        require(options.beat == WakeBeat.OFF || tone.supportsBeat)
         require(audioUri.length < 2048 && (audioUri.isBlank() || audioUri.startsWith("content://")))
         require(tone != Tone.LOCAL || audioUri.isDocument())
         require(token.length <= 128 && (challenge !in listOf(Challenge.QR, Challenge.NFC) || token.isNotEmpty()))
@@ -237,7 +239,7 @@ data class Alarm(
         return timer(AlarmKind.BACKUP, whenNext).copy(
             tone = Tone.PULSE, audioUri = "", volume = 100, fadeSec = 0, vibrate = true,
             count = snoozes, backupTurn = backupTurn + 1, countdownDeadline = false, stopSnoozeAt = null,
-            options = options.copy(vibrationDelaySec = 0, soundDelaySec = 0),
+            options = options.copy(vibrationDelaySec = 0, soundDelaySec = 0, beat = WakeBeat.OFF),
         )
     }
 

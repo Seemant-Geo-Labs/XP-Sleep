@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -68,6 +69,38 @@ internal fun TagMeasures(data: Trends, name: String) {
     if (metric.unit == "%") Hint("pp = percentage points")
     Gap(4)
     Hint("Each measure needs two nights with a reading in each group. Widely scattered clock times have no typical hour.")
+}
+
+@Composable
+internal fun TagCountInsights(data: Trends) {
+    val groups = remember(data) { data.countComparisons() }
+    val label = if (groups.isEmpty()) "How to compare different amounts" else
+        "Compare amounts for ${quantity(groups.size, "tag")}"
+    Fold(Icons.Rounded.Numbers, "Tag counts", label) {
+        Hint("Select a tag and tap Set tag counts, or use a label such as #caffeine_3x. A plain tag counts as one. Use _0x for none.")
+        Gap(8)
+        Hint("Compare two or more counts with at least two main nights each. Nights with missing or conflicting counts stay out. Other factors can affect sleep.")
+        var limit by rememberSaveable { mutableIntStateOf(6) }
+        for (group in groups.take(limit)) key(group.name) {
+            Gap()
+            CountMeasures(group)
+        }
+        if (groups.size > limit) TextButton({ limit += 10 }) { Text("Show more counts") }
+    }
+}
+
+@Composable
+private fun CountMeasures(group: CountComparison) {
+    val choices = group.readings.keys.toList()
+    var selected by rememberSaveable(group.name) { mutableStateOf(TrendMetric.SLEEP) }
+    val measure = selected.takeIf { it in choices } ?: TrendMetric.SLEEP
+    Text("${group.name} · ${group.nights} nights", style = face.titleMedium)
+    Box {
+        MetricPicker(measure, choices, "Change measure by ${group.name} count") { selected = it }
+    }
+    for (row in group.readings.getValue(measure)) {
+        StatLine("×${row.amount} · ${row.mean.count} nights", measure.format(row.mean.value), palette.primary)
+    }
 }
 
 private fun TagReading.change(): String {

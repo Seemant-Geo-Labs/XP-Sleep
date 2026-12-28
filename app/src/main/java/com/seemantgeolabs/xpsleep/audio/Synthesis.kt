@@ -1,12 +1,15 @@
 package com.seemantgeolabs.xpsleep.audio
 
-import com.seemantgeolabs.xpsleep.core.SOUNDS
+import com.seemantgeolabs.xpsleep.core.SoundLayer
+import com.seemantgeolabs.xpsleep.core.SoundLayer.*
 import com.seemantgeolabs.xpsleep.core.Tone
+import com.seemantgeolabs.xpsleep.core.WakeBeat
+import com.seemantgeolabs.xpsleep.core.supportsBeat
 import kotlin.math.*
 import kotlin.random.Random
 
 /** Procedural stereo audio. A continuous sample counter avoids seams between writes. */
-class Synthesis(private val alarm: Tone? = null) {
+class Synthesis(private val alarm: Tone? = null, beat: WakeBeat = WakeBeat.OFF) {
     companion object {
         const val RATE = 24_000
         private val wave = DoubleArray(8192) { sin(2 * PI * it / 8192) }
@@ -23,11 +26,13 @@ class Synthesis(private val alarm: Tone? = null) {
     private var ember = 0.0
     private val notes = doubleArrayOf(392.0, 493.883, 587.33, 783.99, 659.255, 493.883, 440.0, 587.33)
     private val random = Random.Default
-    private var gains = DoubleArray(SOUNDS.size)
-    @Volatile private var target = DoubleArray(SOUNDS.size)
+    private val wakeHz = if (alarm?.supportsBeat == true) beat.hz else 0
+    private var gains = DoubleArray(SoundLayer.entries.size)
+    @Volatile private var target = DoubleArray(SoundLayer.entries.size)
+    private operator fun DoubleArray.get(layer: SoundLayer) = this[layer.ordinal]
 
     fun mix(values: Map<String, Int>) {
-        val next = SOUNDS.keys.map { (values[it] ?: 0).coerceIn(0, 100) / 100.0 }
+        val next = SoundLayer.entries.map { (values[it.key] ?: 0).coerceIn(0, 100) / 100.0 }
         val normal = max(1.0, sqrt(next.sumOf { it * it }) * 0.9)
         target = next.map { it / normal }.toDoubleArray()
     }
@@ -80,7 +85,23 @@ class Synthesis(private val alarm: Tone? = null) {
         else -> 0.76 * bell(t, 0.95, 1.0) + 0.24 * bell(t, 1.9, 1.5)
     }
 
+    private fun pcm(value: Double) = value.toInt().coerceIn(-32767, 32767).toShort()
+
+    private fun alarmFrame(out: ShortArray, index: Int, time: Double, white: Double) {
+        val main = ring(time, white) * 30_000
+        if (wakeHz == 0) {
+            out[index] = pcm(main)
+            out[index + 1] = out[index]
+            return
+        }
+        // Both channels retain the full alarm. The optional stereo layer starts over 40 ms.
+        val level = min(time * 25, 1.0) * 2400
+        out[index] = pcm(main + level * sine(time * 180))
+        out[index + 1] = pcm(main + level * sine(time * (180 + wakeHz)))
+    }
+
     fun render(stereo: ShortArray) {
+        require(stereo.isNotEmpty() && stereo.size % 2 == 0)
         val desired = target
         val speed = 1.0 / (stereo.size / 2)
         val delta = DoubleArray(gains.size) { (desired[it] - gains[it]) * speed }
@@ -89,9 +110,7 @@ class Synthesis(private val alarm: Tone? = null) {
             val white = random.nextDouble() * 2 - 1
             brown = (brown * 0.996 + 0.065 * white).coerceIn(-1.3, 1.3)
             if (alarm != null) {
-                val v = (ring(time, white) * 30_000).toInt().coerceIn(-32767, 32767).toShort()
-                stereo[i] = v
-                stereo[i + 1] = v
+                alarmFrame(stereo, i, time, white)
                 continue
             }
             for (j in gains.indices) gains[j] += delta[j]
@@ -99,26 +118,27 @@ class Synthesis(private val alarm: Tone? = null) {
             pink2 = 0.965 * pink2 + white * 0.153852
             pink3 = 0.57 * pink3 + white * 0.490271
             val pink = (pink1 + pink2 + pink3 + white * 0.55) * 0.37
-            var mix = gains[5] * brown + gains[6] * pink + gains[7] * white * 0.48
-            if (gains[0] > 0) mix += gains[0] * rain(time, pink, white)
-            if (gains[1] > 0) {
+            var mix = gains[BROWN] * brown + gains[PINK] * pink + gains[WHITE] * white * 0.48
+            if (gains[RAIN] > 0) mix += gains[RAIN] * rain(time, pink, white)
+            if (gains[SURF] > 0) {
                 val tide = 0.53 + 0.3 * sine(time / 8.1) + 0.14 * sine(time / 4.07)
-                mix += gains[1] * (brown * 0.8 + pink * 0.47 + white * 0.06) * tide
+                mix += gains[SURF] * (brown * 0.8 + pink * 0.47 + white * 0.06) * tide
             }
-            if (gains[2] > 0) {
+            if (gains[FIRE] > 0) {
                 if (random.nextInt(1500) == 0) ember = random.nextDouble() * 0.95
                 ember *= 0.986
-                mix += gains[2] * (brown * 0.52 + pink * 0.17 + white * ember)
+                mix += gains[FIRE] * (brown * 0.52 + pink * 0.17 + white * ember)
             }
-            if (gains[3] > 0) {
+            if (gains[FOREST] > 0) {
                 val chirp = max(0.0, sine(time * 17)) * max(0.0, sine(time / 1.37))
-                mix += gains[3] * (0.28 * chirp * sine(time * 3790) + 0.20 * brown + 0.12 * pink)
+                mix += gains[FOREST] * (0.28 * chirp * sine(time * 3790) + 0.20 * brown + 0.12 * pink)
             }
-            if (gains[4] > 0) mix += gains[4] * (0.38 * brown + 0.19 * pink + 0.12 * sine(82 * time) + 0.06 * sine(164 * time))
-            if (gains[8] > 0) mix += gains[8] * bell(time, 3.7, 1.0) * 0.65
-            val beat = gains[9] * 0.28
-            stereo[i] = ((mix + beat * sine(180 * time)) * 23_000).toInt().coerceIn(-32767, 32767).toShort()
-            stereo[i + 1] = ((mix + beat * sine(184 * time)) * 23_000).toInt().coerceIn(-32767, 32767).toShort()
+            if (gains[FAN] > 0) mix += gains[FAN] * (0.38 * brown + 0.19 * pink + 0.12 * sine(82 * time) + 0.06 * sine(164 * time))
+            if (gains[CHIMES] > 0) mix += gains[CHIMES] * bell(time, 3.7, 1.0) * 0.65
+            val four = gains[BEAT4] * 0.28
+            val two = gains[BEAT2] * 0.28
+            stereo[i] = pcm((mix + four * sine(180 * time) + two * sine(210 * time)) * 23_000)
+            stereo[i + 1] = pcm((mix + four * sine(184 * time) + two * sine(212 * time)) * 23_000)
         }
         gains = desired.copyOf()
     }

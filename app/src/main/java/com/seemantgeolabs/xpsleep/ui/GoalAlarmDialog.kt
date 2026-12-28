@@ -39,7 +39,7 @@ internal fun wakeTime(at: Long): String {
 }
 
 @Composable
-private fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<String>, close: () -> Unit) {
+internal fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<String>, close: () -> Unit) {
     val prefs = LocalPrefs.current
     var extra by rememberSaveable { mutableIntStateOf(0) }
     var smart by rememberSaveable { mutableStateOf(true) }
@@ -87,7 +87,7 @@ private fun GoalWarnings(goal: GoalAlarm, end: EndRule, start: Long, clock: Cloc
     }
     val alarm = goal.defaults
     val task = if (alarm.challenge == Challenge.NONE && !alarm.options.hold) "" else " · ${alarm.taskLabel}"
-    Text("${alarm.tone.label}$task", style = face.titleMedium)
+    Text("${alarm.soundLabel}$task", style = face.titleMedium)
     Hint("This one-time alarm counts from your start. Ending tracking keeps the alarm. Cancel it in Alarms.")
     access.warning(alarm.copy(enabled = true))?.let { Gap(); Hint(it.message, color = palette.tertiary) }
 }
