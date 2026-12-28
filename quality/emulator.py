@@ -55,8 +55,9 @@ def avd_name(target: list[str]) -> str:
     name = subprocess.check_output(target + ["shell", "getprop", "ro.boot.qemu.avd_name"], text=True).strip()
     if name:
         return name
-    # Older system images leave the property empty. Require the console's success line.
-    reply = subprocess.check_output(target + ["emu", "avd", "name"], text=True).splitlines()
+    # Windows adb can double the line breaks. Still require exactly one name and the success line.
+    output = subprocess.check_output(target + ["emu", "avd", "name"], text=True)
+    reply = [line for line in output.splitlines() if line]
     return reply[0] if len(reply) == 2 and reply[1] == "OK" else ""
 
 

@@ -295,7 +295,8 @@ class CommandTest(TestCase):
         with (patch.object(runner, "emulator", return_value=TARGET), patch.object(runner, "install") as install,
               patch("subprocess.check_output") as read, patch.object(runner, "run_tests") as run,
               patch.object(sys, "argv", options)):
-            for name in ("", "other\nOK", "XP_Sleep_API26\nKO", "XP_Sleep_API26\nother\nOK", "XP_Sleep_API26"):
+            for name in ("", "other\nOK", "XP_Sleep_API26\nKO", "XP_Sleep_API26\nother\nOK", "XP_Sleep_API26",
+                         "XP_Sleep_API26\n\nKO\n\n", "XP_Sleep_API26\n\nother\n\nOK\n\n", "XP_Sleep_API26\nOK\nKO"):
                 read.side_effect = ["", name]
                 self.assertRaises(ValueError, runner.main)
             install.assert_not_called()
@@ -304,6 +305,14 @@ class CommandTest(TestCase):
             read.assert_called_with([*TARGET, "emu", "avd", "name"], text=True)
             install.assert_called_once_with(TARGET)
             run.assert_called_once_with(TARGET, "", False, "")
+
+    def test_windows_console_line_endings_still_identify_the_selected_emulator(self) -> None:
+        # Windows adb can write CR CR LF. Python's subprocess text mode reads it as two newlines.
+        with patch("subprocess.check_output") as read:
+            for newline in ("\n", "\r\n", "\r\r\n", "\n\n"):
+                read.side_effect = ["", f"XP_Sleep_API26{newline}OK{newline}"]
+                self.assertEqual("XP_Sleep_API26", runner.avd_name(TARGET))
+                read.assert_called_with([*TARGET, "emu", "avd", "name"], text=True)
 
     def test_help_is_available_as_a_standalone_script(self) -> None:
         with (patch.object(sys, "argv", ["emulator.py", "--help"]), redirect_stdout(io.StringIO()) as output,
