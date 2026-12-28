@@ -102,6 +102,38 @@ class ArchiveReadTest {
         reject(historyZip, "Damaged backup entry.")
     }
 
+    @Test fun theZipEntryLimitCountsEvenFilesNotExtractedFromASleepExport() {
+        val file = cache.newFile("sleep-export.zip")
+        fun export(count: Int) {
+            ZipOutputStream(file.outputStream().buffered()).use { out ->
+                out.putNextEntry(ZipEntry("sleep-export.csv"))
+                out.write(history.toByteArray())
+                out.closeEntry()
+                repeat(count - 1) { i ->
+                    out.putNextEntry(ZipEntry("omitted/$i").apply {
+                        method = ZipEntry.STORED
+                        size = 0
+                        crc = 0
+                    })
+                    out.closeEntry()
+                }
+            }
+        }
+        export(100_000)
+        file.inputStream().use { input ->
+            Archive.prepare(input, cache.root).use { batch ->
+                assertEquals(start, batch.nights.single().start)
+                assertEquals(listOf("saa-$start.json"), batch.dir.list().orEmpty().toList())
+            }
+        }
+        export(100_001)
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            file.inputStream().use { Archive.prepare(it, cache.root) }
+        }
+        assertEquals("Invalid number of files in this backup.", error.message)
+        assertEquals(listOf(file), cache.root.listFiles().orEmpty().toList())
+    }
+
     @Test fun aRepeatedManifestCannotSilentlyReplaceTheFirstOne() {
         val repeated = zip("manifest.json" to manifest, "manifest.jso2" to manifest)
         val index = repeated.directory()

@@ -24,7 +24,8 @@ data class BackupInfo(
 ) {
     fun checked(): BackupInfo = apply {
         require(format == "XP-Sleep" && version == 1) { "Unsupported backup version." }
-        require(records in 0..Archive.MAX_RECORDS && alarms.size <= 300)
+        Archive.checkRecordCount(records)
+        require(alarms.size <= 300) { "A backup can contain up to 300 regular alarms." }
         require(alarms.map { it.id }.distinct().size == alarms.size)
         preferences.checked()
         alarms.forEach { require(it.checked().kind == AlarmKind.REGULAR) }
@@ -37,8 +38,10 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
         internal set
     var info: BackupInfo? = null
         internal set
-    val nights = mutableListOf<Night>()
-    val clips = mutableSetOf<String>()
+    private val entries = mutableListOf<Night>()
+    private val recordings = mutableSetOf<String>()
+    val nights: List<Night> get() = entries
+    val clips: Set<String> get() = recordings
     private val starts = mutableSetOf<Long>()
     private val ids = mutableSetOf<String>()
     private val budget = ArchiveBudget()
@@ -55,14 +58,14 @@ class ImportBatch internal constructor(val dir: File) : Closeable {
             repeated++
             return
         }
-        require(nights.size < Archive.MAX_RECORDS) { "Too many records in one file." }
+        Archive.checkRecordCount(entries.size + 1)
         ids.add(n.id)
         starts.add(n.start)
-        record.events.mapNotNull { it.clip }.forEach { require(clips.add(it)) }
+        record.events.mapNotNull { it.clip }.forEach { require(recordings.add(it)) }
         val encoded = record.encodedRecord()
         budget.include(encoded.size.toLong())
         store(File(dir, "${n.id}.json"), encoded)
-        nights.add(n)
+        entries.add(n)
     }
 
     private fun store(path: File, bytes: ByteArray) {
@@ -130,6 +133,10 @@ object Archive {
     internal const val MAX_CLIP_BYTES = 1024 * 1024
     private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
     internal const val MAX_FILES = 100_000
+
+    internal fun checkRecordCount(count: Int) {
+        require(count in 0..MAX_RECORDS) { "A file can contain up to 30,000 sleep records." }
+    }
 
     fun write(
         output: OutputStream, info: BackupInfo, records: Sequence<Session>, audioFile: (String) -> File,
@@ -244,8 +251,10 @@ object Archive {
                 }
                 name.startsWith("clips/") -> {
                     val id = name.removePrefix("clips/").removeSuffix(".wav")
-                    require(info.audio && id.isId() && name == "clips/$id.wav" && found.add(id))
+                    // Canonical names are unique because the archive entry check above rejects duplicates.
+                    require(info.audio && id.isId() && name == "clips/$id.wav")
                     read(entry, MAX_CLIP_BYTES) { batch.stageClip(id, it) }
+                    found += id
                 }
                 else -> throw IllegalArgumentException("Unexpected file in this backup.")
             }

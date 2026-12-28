@@ -92,6 +92,46 @@ class ArchiveLimitsTest {
         rejected(zip(manifest, record, "clips/a.wav" to ByteArray(1024 * 1024 + 1)))
     }
 
+    @Test fun recordAndAlarmCountsIncludeTheirUpperLimitsAndExplainOversizedFiles() {
+        assertEquals(30_000, Archive.MAX_RECORDS)
+        Archive.checkRecordCount(0)
+        Archive.checkRecordCount(30_000)
+        for (count in listOf(-1, 30_001, Int.MAX_VALUE)) {
+            val error = assertThrows(IllegalArgumentException::class.java) { info.copy(records = count).checked() }
+            assertEquals("A file can contain up to 30,000 sleep records.", error.message)
+        }
+        val alarms = List(301) { Alarm(id = "test$it") }
+        assertEquals(300, info.copy(alarms = alarms.take(300)).checked().alarms.size)
+        val error = assertThrows(IllegalArgumentException::class.java) { info.copy(alarms = alarms).checked() }
+        assertEquals("A backup can contain up to 300 regular alarms.", error.message)
+    }
+
+    @Test fun aScheduleAtTheManifestByteLimitSurvivesBackupAndRestore() {
+        val limit = 2 * 1024 * 1024
+        val alarms = List(300) { Alarm(id = "alarm$it", tone = Tone.LOCAL, audioUri = "content://music/") }
+        val base = info.copy(alarms = alarms)
+        val remaining = limit - json.encodeToString(base).toByteArray().size
+        val sized = base.copy(alarms = alarms.mapIndexed { index, alarm ->
+            val bytes = remaining / alarms.size + if (index < remaining % alarms.size) 1 else 0
+            alarm.copy(audioUri = alarm.audioUri + "曲".repeat(bytes / 3) + "a".repeat(bytes % 3))
+        })
+        fun write(schedule: BackupInfo): ByteArray {
+            val out = ByteArrayOutputStream()
+            Archive.write(out, schedule, sequenceOf(single)) { error("No audio clips") }
+            return out.toByteArray()
+        }
+        assertEquals(limit, json.encodeToString(sized.checked()).toByteArray().size)
+        Archive.prepare(write(sized).inputStream(), cache).use { batch ->
+            assertEquals(sized, batch.info)
+            assertEquals(single, batch.session(single.night))
+        }
+        val extra = sized.alarms.first().let { it.copy(audioUri = it.audioUri + "a") }
+        val over = sized.copy(alarms = listOf(extra) + sized.alarms.drop(1))
+        assertEquals(limit + 1, json.encodeToString(over.checked()).toByteArray().size)
+        val error = assertThrows(IllegalArgumentException::class.java) { write(over) }
+        assertEquals("The alarm schedule is too large to back up.", error.message)
+    }
+
     @Test fun matchingRecordSizesUseTheActualUtf8BytesInBothDirections() {
         val base = single.copy(events = List(MAX_EVENTS) { Event(1100L, EventType.NOTE) })
         val remaining = Archive.MAX_RECORD_BYTES - base.encodedRecord().size
