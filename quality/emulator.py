@@ -48,8 +48,19 @@ def emulator(serial: str, *, only: bool = False) -> list[str]:
 
 
 def install(target: list[str]) -> None:
-    for apk in (APP, TEST):
-        subprocess.run(target + ["install", "-r", str(apk)], check=True)
+    """Check both local files before installing and both installed files before testing."""
+    builds = ((APP, PACKAGE, apk_id(APP)), (TEST, PACKAGE + ".test", apk_id(TEST)))
+    for apk, package, expected in builds:
+        subprocess.run(target + ["install", "-r", str(apk)], check=True, timeout=120)
+        output = subprocess.check_output([*target, "shell", "pm", "path", package], text=True, timeout=30)
+        # API 26 and recent images use different directory depths. These builds have no splits.
+        match = re.fullmatch(r"package:(/data/app/(?:[\w~+=-][\w.~+=-]*/)+base\.apk)", output.strip(), re.ASCII)
+        if not match:
+            raise RuntimeError(f"Unexpected installed APK path for {package}.")
+        path = match[1]
+        digest = subprocess.check_output([*target, "shell", "sha256sum", path], text=True, timeout=30)
+        if digest.split() != [expected, path]:
+            raise RuntimeError(f"The installed package does not match {apk.name}. Reinstall both APKs.")
 
 
 def avd_name(target: list[str]) -> str:

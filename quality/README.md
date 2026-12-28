@@ -13,7 +13,9 @@ python quality/emulator.py --serial emulator-5576 --avd XP_Sleep_API36 --coverag
 python quality/metrics.py coverage
 ```
 
-The runner checks the emulator name and serial before installing. `--quiet-audio` temporarily limits the emulator’s media and alarm volumes to 1 and restores them on exit. The runner writes the instrumentation log to `build/reports/device.txt` and Android execution data to `build/device.ec`. Keep the source, build options and APKs unchanged between the JVM and device runs. The combined report checks the debug APK fingerprint. If JaCoCo reports a class mismatch, rebuild and rerun both suites. The HTML report is at `app/build/reports/combinedCoverage/index.html`.
+The runner checks the emulator name and serial, then compares the SHA-256 digest of each installed APK with its local file. It expects a single APK for the app and one for the tests. `--quiet-audio` temporarily limits the emulator’s media and alarm volumes to 1 and restores them on exit.
+
+The runner writes the instrumentation log to `build/reports/device.txt` and Android execution data to `build/device.ec`. Keep the source, build options and APKs unchanged between the JVM and device runs. The combined report checks the debug APK fingerprint. If JaCoCo reports a class mismatch, rebuild and rerun both suites. The HTML report is at `app/build/reports/combinedCoverage/index.html`.
 
 On memory-constrained hosts, add `--shards 12` to the full emulator command. AndroidJUnitRunner splits the suite across 12 successive processes. If a process stops, inspect the failed shard in `build/device-shards/` and restore the test device’s journal, alarms, permissions and volumes. Repeat the same command with `--resume` to retry unfinished shards. The runner checks the app and test APKs, serial, system image, shard count and individual result files. It publishes the combined input only after every shard passes. Run `python -m unittest discover -s quality -p test_shards.py` to check recovery without a device.
 
@@ -85,6 +87,8 @@ python quality/preview.py
 ```
 
 The check uses Android Build Tools 35.0.0 by default. Use `--build-tools PATH` for another installed version that supports `zipalign -P 16`. It verifies the signature, package, Android versions, alarm permissions, optional hardware, privacy settings, bundled model and licenses. It checks 16 KiB alignment in the APK and in each native library.
+
+The check reads the merged manifest in the APK. The alarm activity, service and receiver must be private and available before the first unlock. The alarm receiver must handle both boot broadcasts, app updates, clock and time zone changes, and changes to exact alarm access. Check actual delivery after a restart and an update on your phone.
 
 The command prints two SHA-256 digests. The **APK** digest identifies that exact file. The **certificate** digest identifies the signing key. To check an update, pass `--certificate HEX` with the certificate digest from your trusted previous build. A locally signed preview verifies with its own key; check the source of the file before installing it.
 

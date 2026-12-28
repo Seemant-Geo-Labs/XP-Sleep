@@ -18,8 +18,39 @@ OPTIONAL = {"bluetooth", "bluetooth_le", "camera", "camera.autofocus", "location
             "nfc", "sensor.accelerometer"}
 FORBIDDEN = {"INTERNET", "ACCESS_NETWORK_STATE", "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE",
              "WRITE_EXTERNAL_STORAGE", "READ_CONTACTS"}
-ALARM = {"WAKE_LOCK", "RECEIVE_BOOT_COMPLETED", "USE_FULL_SCREEN_INTENT", "USE_EXACT_ALARM",
-         "SCHEDULE_EXACT_ALARM", "POST_NOTIFICATIONS"}
+ALARM = {"WAKE_LOCK", "VIBRATE", "RECEIVE_BOOT_COMPLETED", "USE_FULL_SCREEN_INTENT", "USE_EXACT_ALARM",
+         "SCHEDULE_EXACT_ALARM", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+         "FOREGROUND_SERVICE_SYSTEM_EXEMPTED"}
+RESTORE_ACTIONS = {"android.intent.action." + name for name in (
+    "LOCKED_BOOT_COMPLETED", "BOOT_COMPLETED", "MY_PACKAGE_REPLACED", "TIME_SET", "TIMEZONE_CHANGED",
+)} | {"android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"}
+ANDROID_NAME = re.compile(r':name\(0x[0-9a-f]+\)="([^"]+)"')
+
+
+def receiver_actions(block: str) -> set[str]:
+    actions: set[str] = set()
+    for section in re.split(r"(?m)^[ \t]*E: (?=(?:intent-filter|meta-data|property)\b)", block)[1:]:
+        if section.startswith("intent-filter "):
+            for attributes in re.findall(r"E: action [^\n]*\n[ \t]*A: ([^\n]+)", section):
+                actions.update(ANDROID_NAME.findall(attributes))
+    return actions
+
+
+def check_alarm_components(manifest: str) -> None:
+    """Inspect the merged APK. A widget's intent filter cannot rearm wake-up alarms."""
+    blocks = re.split(r"(?m)^[ \t]*E: (?=(?:activity|service|receiver|provider)\b)", manifest)[1:]
+    for kind, name in (("activity", "AlarmActivity"), ("service", "AlarmService"), ("receiver", "AlarmReceiver")):
+        component = f"{PACKAGE}.alarms.{name}"
+        matches = [block for block in blocks if block.startswith(kind + " ") and
+                   ANDROID_NAME.findall(block.partition("E: ")[0]) == [component]]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one {kind} named {name}.")
+        head = matches[0].partition("E: ")[0]
+        flags = dict(re.findall(r":(\w+)\(0x[0-9a-f]+\)=(true|false)\b", head))
+        if flags.get("exported") != "false" or flags.get("directBootAware") != "true" or flags.get("enabled") == "false":
+            raise ValueError(f"{name} must be private and available before the first unlock.")
+        if kind == "receiver" and (missing := RESTORE_ACTIONS - receiver_actions(matches[0])):
+            raise ValueError(f"Missing alarm receiver actions: {', '.join(sorted(missing))}.")
 
 
 def check_manifest(badging: str, manifest: str) -> None:
@@ -42,6 +73,7 @@ def check_manifest(badging: str, manifest: str) -> None:
     for feature in OPTIONAL:
         if f"uses-feature-not-required: name='android.hardware.{feature}'" not in badging:
             raise ValueError(f"Mark {feature} as optional in the manifest.")
+    check_alarm_components(manifest)
 
 
 def check_native(data: bytes, name: str) -> None:

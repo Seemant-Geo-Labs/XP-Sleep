@@ -49,12 +49,6 @@ class DeviceTest(TestCase):
             self.assertEqual(TARGET, runner.emulator(SERIAL, only=True))
             check.assert_called_with([*TARGET, "shell", "getprop", "ro.kernel.qemu"], text=True)
 
-    def test_install_keeps_existing_data_and_requires_both_apks(self) -> None:
-        with patch("subprocess.run") as execute:
-            runner.install(TARGET)
-            self.assertEqual([call([*TARGET, "install", "-r", str(apk)], check=True)
-                              for apk in (runner.APP, runner.TEST)], execute.call_args_list)
-
     def test_verifies_volume_after_each_command_and_falls_back_if_ignored(self) -> None:
         with patch("subprocess.run") as execute, patch("subprocess.check_output") as read:
             read.return_value = "Permission denied"
@@ -136,6 +130,46 @@ class RunTest(TestCase):
         self.tests.write_bytes(b"b")
         self.enterContext(patch.multiple(runner, ROOT=self.root, APP=self.app, TEST=self.tests, SUPPLEMENT=self.extras))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
+
+    def test_install_keeps_existing_data_and_confirms_both_apks_on_the_emulator(self) -> None:
+        app = f"/data/app/~~u5-==/{runner.PACKAGE}-Jx==/base.apk"
+        tests = f"/data/app/{runner.PACKAGE}.test-_nA==/base.apk"
+        results = [f"package:{app}\r\n", f"{runner.apk_id(self.app)}  {app}\n",
+                   f"package:{tests}\n", f"{runner.apk_id(self.tests)}  {tests}\n"]
+        with patch("subprocess.run") as execute, patch("subprocess.check_output", side_effect=results) as read:
+            runner.install(TARGET)
+            self.assertEqual([call([*TARGET, "install", "-r", str(apk)], check=True, timeout=120)
+                              for apk in (self.app, self.tests)], execute.call_args_list)
+            commands = [["pm", "path", runner.PACKAGE], ["sha256sum", app],
+                        ["pm", "path", runner.PACKAGE + ".test"], ["sha256sum", tests]]
+            self.assertEqual([call([*TARGET, "shell", *args], text=True, timeout=30) for args in commands],
+                             read.call_args_list)
+            self.tests.unlink()
+            execute.reset_mock()
+            self.assertRaises(FileNotFoundError, runner.install, TARGET)
+            execute.assert_not_called()
+
+    def test_install_requires_a_single_valid_base_apk_path_before_reading_the_file(self) -> None:
+        base = "package:/data/app/folder/base.apk"
+        with patch("subprocess.run"), patch("subprocess.check_output") as read:
+            for bad in ("", "/data/app/folder/base.apk", "package:/storage/emulated/0/base.apk",
+                        "package:/data/app/more;files/base.apk", "package:/data/app/../base.apk",
+                        "package:/data/app/folder/split.apk", f"{base}\n{base}"):
+                read.reset_mock()
+                read.return_value = bad
+                self.assertRaisesRegex(RuntimeError, "path", runner.install, TARGET)
+                read.assert_called_once_with([*TARGET, "shell", "pm", "path", runner.PACKAGE], text=True, timeout=30)
+
+    def test_install_rejects_an_old_or_incomplete_app_or_test_package(self) -> None:
+        app = "/data/app/app/base.apk"
+        tests = "/data/app/tests/base.apk"
+        good = f"{runner.apk_id(self.app)}  {app}"
+        with patch("subprocess.run"), patch("subprocess.check_output") as read:
+            for answer in ("", "Permission denied", good[:-1], f"{runner.apk_id(self.tests)}  {app}"):
+                read.side_effect = [f"package:{app}", answer]
+                self.assertRaisesRegex(RuntimeError, "app.apk", runner.install, TARGET)
+            read.side_effect = [f"package:{app}", good, f"package:{tests}", f"{runner.apk_id(self.app)}  {tests}"]
+            self.assertRaisesRegex(RuntimeError, "tests.apk", runner.install, TARGET)
 
     def test_supplement_requires_a_matching_primary_and_new_primary_clears_old_runs(self) -> None:
         key = hashlib.sha256(b"a").hexdigest()

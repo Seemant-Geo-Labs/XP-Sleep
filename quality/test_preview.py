@@ -25,8 +25,24 @@ BADGING = "\n".join([
     *(f"uses-feature-not-required: name='android.hardware.{item}'" for item in preview.OPTIONAL),
     *(f"uses-permission: name='android.permission.{item}'" for item in preview.ALARM),
 ])
-MANIFEST = "\n".join(f"android:{name}(0x01010000)=false"
-                     for name in ("allowBackup", "extractNativeLibs", "fullBackupContent", "usesCleartextTraffic"))
+FLAGS = "\n".join(f"android:{name}(0x01010000)=false"
+                  for name in ("allowBackup", "extractNativeLibs", "fullBackupContent", "usesCleartextTraffic"))
+COMPONENTS = {"activity": "AlarmActivity", "service": "AlarmService", "receiver": "AlarmReceiver"}
+ACTIONS = ("android.intent.action.LOCKED_BOOT_COMPLETED", "android.intent.action.BOOT_COMPLETED",
+           "android.intent.action.MY_PACKAGE_REPLACED", "android.intent.action.TIME_SET",
+           "android.intent.action.TIMEZONE_CHANGED", "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED")
+
+
+def component(kind: str, name: str) -> str:
+    return (f"    E: {kind} (line=120)\n"
+            f'      A: android:name(0x01010003)="{preview.PACKAGE}.alarms.{name}"\n'
+            "      A: android:exported(0x01010010)=false\n"
+            "      A: android:directBootAware(0x01010505)=true\n")
+
+
+FILTER = "        E: intent-filter (line=121)\n" + "".join(
+    f'          E: action (line=122)\n            A: android:name(0x01010003)="{action}"\n' for action in ACTIONS)
+MANIFEST = FLAGS + "\n" + "".join(component(kind, name) for kind, name in COMPONENTS.items()) + FILTER
 
 
 def library(wide: bool, alignment: int = 16384, address: int = 16384, kind: int = 1) -> bytes:
@@ -50,7 +66,7 @@ class MetadataTest(TestCase):
             self.assertRaisesRegex(ValueError, "metadata", preview.check_manifest, BADGING.replace(value, ""), MANIFEST)
         self.assertRaisesRegex(ValueError, "debugging", preview.check_manifest,
                                BADGING + "\napplication-debuggable", MANIFEST)
-        for line in MANIFEST.splitlines():
+        for line in FLAGS.splitlines():
             self.assertRaisesRegex(ValueError, "false", preview.check_manifest, BADGING, MANIFEST.replace(line, ""))
         for permission in preview.FORBIDDEN:
             self.assertRaisesRegex(ValueError, permission, preview.check_manifest, BADGING,
@@ -63,6 +79,28 @@ class MetadataTest(TestCase):
         for permission in preview.ALARM:
             self.assertRaisesRegex(ValueError, permission, preview.check_manifest,
                                    BADGING.replace(permission, ""), MANIFEST)
+
+    def test_each_alarm_component_must_be_private_and_available_before_unlock(self) -> None:
+        preview.check_manifest(BADGING, MANIFEST + component("service", "AnotherService"))
+        for kind, name in COMPONENTS.items():
+            block = component(kind, name)
+            for bad in ("", block.replace("=true", "=false"), block.replace("=false", "=true"),
+                        block.replace(f"E: {kind} ", "E: provider "), block.replace(name, name + "Other"),
+                        block.replace("android:name", "android:label"),
+                        block.replace("android:directBootAware", "android:other"),
+                        block + block, block + "      A: android:enabled(0x0101000e)=false\n"):
+                self.assertRaisesRegex(ValueError, name, preview.check_manifest, BADGING, MANIFEST.replace(block, bad))
+
+    def test_clock_and_reboot_signals_must_reach_the_alarm_receiver_itself(self) -> None:
+        another = component("receiver", "OtherReceiver") + FILTER
+        for name in ACTIONS:
+            bad = MANIFEST.replace(name, name + "_UNUSED") + another
+            self.assertRaisesRegex(ValueError, name, preview.check_manifest, BADGING, bad)
+        for kind in ("action", "intent-filter"):
+            bad = MANIFEST.replace(f"E: {kind} ", "E: category ") + another
+            self.assertRaisesRegex(ValueError, "action", preview.check_manifest, BADGING, bad)
+        bad = MANIFEST.replace(FILTER, FILTER.replace("E: intent-filter ", "E: meta-data ")) + another
+        self.assertRaisesRegex(ValueError, "action", preview.check_manifest, BADGING, bad)
 
     def test_one_verified_signer(self) -> None:
         self.assertEqual("ab" * 32, preview.signing_digest(SIGNER))
