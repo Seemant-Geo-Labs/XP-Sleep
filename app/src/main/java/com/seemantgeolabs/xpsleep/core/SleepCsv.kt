@@ -93,11 +93,8 @@ object SleepCsv {
             record++
             val data = next
             next = if (rows.hasNext()) rows.next() else null
-            val noise = if (next != null && next.first().isBlank()) {
-                val third = next
-                next = if (rows.hasNext()) rows.next() else null
-                third
-            } else null
+            val noise = next?.let { noiseRow(header, it) }
+            if (noise != null) next = if (rows.hasNext()) rows.next() else null
             val session = try {
                 urbandroid(header, data, noise).checked()
             } catch (e: Exception) {
@@ -171,6 +168,20 @@ object SleepCsv {
 
     private val sampleTime = Regex("""\d{1,2}:\d\d(?::\d\d)?""")
 
+    /** An ID can be missing from a dated record. A noise row only carries measurements. */
+    private fun noiseRow(header: List<String>, row: List<String>): List<String>? {
+        if (row.first().isNotBlank()) return null
+        if (row.indices.all { row[it].isBlank() || header.getOrNull(it)?.matches(sampleTime) == true }) return row
+        // Some writers omit the two empty cells for LenAdjust and Geo. Require a whole row of bins.
+        val prefix = 13
+        if (header.getOrNull(prefix) != "lenadjust" || header.getOrNull(prefix + 1) != "geo") return null
+        if (row.take(prefix).any { it.isNotBlank() }) return null
+        val readings = row.drop(prefix)
+        if (readings.size != header.drop(prefix + 2).takeWhile { it.matches(sampleTime) }.size) return null
+        if (readings.any { it.isNotBlank() && it.decimal() == null }) return null
+        return listOf("", "") + row
+    }
+
     private fun String.decimal() = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
 
     private fun urbandroid(header: List<String>, data: List<String>, noise: List<String>?): Session {
@@ -179,8 +190,8 @@ object SleepCsv {
         val zone = field("tz").trim().takeIf { it.isNotBlank() }?.let { ZoneId.of(it, ZoneId.SHORT_IDS) }
             ?: ZoneId.systemDefault()
         val dates = ExportDates(zone)
-        val start = dates.start(field("id"), field("from"))
         val hours = positive("hours")?.takeIf { it <= 48 }
+        val start = dates.start(field("id"), field("from"), field("to"), hours)
         val end = dates.end(start, field("to"), hours)
         require(end - start in 1000..MAX_NIGHT)
         val adjustment = field("lenadjust")
@@ -213,12 +224,14 @@ object SleepCsv {
         }
     }
 
+    /** Some exports have fewer time or event cells than the header. Never scan a comment for events. */
     private fun events(night: Night, header: List<String>, data: List<String>): List<Event> =
-        header.indices.filter { header[it].startsWith("event") }.mapNotNull { i ->
-            val raw = data.getOrNull(i) ?: return@mapNotNull null
-            val parts = raw.split(':', limit = 3)
-            val at = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it in night.start..night.end } ?: return@mapNotNull null
-            val kind = when (parts[0].uppercase(Locale.ROOT)) {
+        data.mapIndexedNotNull { i, raw ->
+            val column = header.getOrElse(i) { header.last() }
+            if (!column.startsWith("event") && !column.matches(sampleTime)) return@mapIndexedNotNull null
+            val event = raw.exportEvent() ?: return@mapIndexedNotNull null
+            if (event.at !in night.start..night.end) return@mapIndexedNotNull null
+            val kind = when (event.name) {
                 "PAUSED", "PAUSE", "TRACKING_PAUSED" -> EventType.PAUSE
                 "RESUMED", "RESUME", "TRACKING_RESUMED" -> EventType.RESUME
                 "TRACKING_STOPPED_BY_USER" -> EventType.STOP
@@ -229,7 +242,7 @@ object SleepCsv {
                 "SNORING", "SNORE" -> EventType.SNORE
                 else -> EventType.IMPORT
             }
-            Event(at, kind, raw.limitedTo(1000))
+            Event(event.at, kind, raw)
         }.sortedBy { it.at }
 
     /** Stream quoted CSV records, including embedded newlines and escaped quotes. */

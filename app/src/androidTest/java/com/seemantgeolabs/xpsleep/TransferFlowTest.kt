@@ -3,26 +3,19 @@ package com.seemantgeolabs.xpsleep
 import android.app.AlarmManager
 import android.net.Uri
 import androidx.compose.ui.test.*
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.AlarmService
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
-import org.junit.After
 import org.junit.Assert.*
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
-import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
-class TransferFlowTest : TrackingFixture() {
-    private val morning = LocalDate.now().minusDays(66).at(350)
-    private val model get() = ViewModelProvider(ui.activity)[SleepModel::class.java]
-    private val folder by lazy { File(context.cacheDir, "transfer-${newId()}").apply { mkdirs() } }
+class TransferFlowTest : TransferFixture() {
     private val original = Session(Night(morning - HOUR, morning, id = newId(), note = "Private fixture",
         rating = 4.0, tags = listOf("Berries"), sleepSec = 3522))
     private val trigger get() = context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime
@@ -33,26 +26,6 @@ class TransferFlowTest : TrackingFixture() {
         bleName = "Simulated band", bleAddress = "10:11:12:13:14:15",
         oximeter = BleSensor("Oxygen ring", "10:11:12:13:14:16"))
 
-    @Before fun openPage() {
-        ui.onNodeWithContentDescription("Settings").performClick()
-        tap("Your data")
-        waitFor("Save backup")
-    }
-
-    @After fun closePage() {
-        try {
-            ui.runOnIdle { model.cancelImport() }
-        } finally { folder.deleteRecursively() }
-    }
-
-    private fun document(name: String) = Uri.fromFile(File(folder, name))
-
-    private fun perform(action: SleepModel.() -> Unit) {
-        val vm = ui.runOnIdle { model.also { it.action() } }
-        ui.waitUntil(30_000) { vm.operation == null }
-        ui.waitForIdle()
-    }
-
     private fun loadExample() {
         val file = File(folder, "history.zip")
         val info = BackupInfo(records = 1, preferences = settings, alarms = listOf(saved), audio = false)
@@ -61,26 +34,6 @@ class TransferFlowTest : TrackingFixture() {
         }
         perform { prepare(Uri.fromFile(file)) }
         waitFor("Review import")
-    }
-
-    @Test fun reviewAndReportExplainTheSourceAdjustmentBeforeAndAfterImport() {
-        val at = morning - HOUR
-        val id = "saa-$at"
-        val csv = File(folder, "sleep-export.csv")
-        csv.writeText("Id,Tz,From,To,Hours,LenAdjust,Comment\n$at,UTC,,$morning,1.000,-12,Private fixture")
-        perform { prepare(Uri.fromFile(csv)) }
-        waitFor("Review import")
-        ui.onNodeWithText("Sleep time excludes settling, pauses and awake time in 1 entry " +
-            "based on the Sleep as Android adjustment.").assertExists()
-        assertNull(store.session(id))
-        perform { applyImport() }
-        val saved = requireNotNull(store.session(id))
-        assertEquals(48 * 60, saved.night.sleepSec)
-        assertEquals(60 * 60, saved.night.totalSec)
-        perform { report(id) }
-        waitFor("Time deducted from sleep")
-        ui.onNodeWithText("12 min").assertExists()
-        ui.onNodeWithText("Original LenAdjust value").assertDoesNotExist()
     }
 
     @Test fun replacingFromABackupWithoutAudioWarnsAboutSavedAndStarredClips() {

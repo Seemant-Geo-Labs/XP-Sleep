@@ -72,12 +72,23 @@ internal enum class Vital(val range: IntRange, val label: String, val unit: Stri
 
 internal data class Observation(val at: Long, val type: Vital, val value: Int)
 
+/** The same separator must delimit the label, millisecond timestamp and optional value. */
+private val eventFormat = Regex("""([A-Za-z][A-Za-z0-9_]*)([:-])([0-9]{1,13})(?:\2(.*))?""")
+internal data class ExportEvent(val name: String, val at: Long, val value: String?)
+
+internal fun String.exportEvent(): ExportEvent? {
+    if (length > 1000) return null
+    val fields = eventFormat.matchEntire(this) ?: return null
+    return ExportEvent(fields.groupValues[1].uppercase(Locale.ROOT), fields.groupValues[3].toLong(), fields.groups[4]?.value)
+}
+
+private fun Event.original() = note.exportEvent()?.takeIf { it.at == at }
+
 internal fun Event.observation(): Observation? {
     if (type != EventType.IMPORT) return null
-    val fields = note.split(':', limit = 3)
-    if (fields.size != 3) return null
-    val type = Vital.entries.firstOrNull { it.name.equals(fields.first(), true) } ?: return null
-    val value = fields.last().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+    val event = original() ?: return null
+    val type = Vital.entries.firstOrNull { it.name == event.name } ?: return null
+    val value = event.value?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
     if (value < type.range.first || value > type.range.last) return null
     return Observation(at, type, value.roundToInt())
 }
@@ -121,20 +132,23 @@ data class StageInterval(val stage: ImportedStage, val start: Long, val end: Lon
     val seconds get() = ((end - start) / 1000).toInt()
 }
 
-private fun Event.tag() = note.substringBefore(':').uppercase(Locale.ROOT)
-
 internal fun Event.isVitalReading() = observation() != null
 
-private fun String.stage() = ImportedStage.entries.firstOrNull { it.name == substringBefore('_') }
+private data class StageMarker(val stage: ImportedStage, val starts: Boolean)
+
+private val stageMarkers = buildMap {
+    for (stage in ImportedStage.entries) {
+        put("${stage.name}_START", StageMarker(stage, true))
+        put("${stage.name}_END", StageMarker(stage, false))
+    }
+}
 
 fun Event.importedLabel(): String? {
     if (type == EventType.NOTE) return null
     observation()?.let { return "${it.type.label} · ${it.value}${it.type.unit}" }
-    val name = tag()
-    val phase = name.stage()
+    val name = original()?.name
+    stageMarkers[name]?.let { return "${it.stage.label} ${if (it.starts) "started" else "ended"}" }
     return when {
-        phase != null && name == "${phase.name}_START" -> "${phase.label} started"
-        phase != null && name == "${phase.name}_END" -> "${phase.label} ended"
         name == "ALARM_DISMISS" -> "Alarm dismissed"
         name == "ALARM_EARLIEST" -> "Wake window opened"
         name == "ALARM_LATEST" -> "Scheduled alarm time"
@@ -143,22 +157,39 @@ fun Event.importedLabel(): String? {
     }
 }
 
-/** Only matched, non-overlapping intervals from the original app. */
-fun List<Event>.importedStages(): List<StageInterval> {
-    val result = mutableListOf<StageInterval>()
+private class StageBoundary {
+    val starts = mutableSetOf<ImportedStage>()
+    val ends = mutableSetOf<ImportedStage>()
+
+    fun add(marker: StageMarker) {
+        if (marker.starts) starts += marker.stage else ends += marker.stage
+    }
+}
+
+private fun List<Event>.stageBoundaries(): Map<Long, StageBoundary> {
+    val times = sortedMapOf<Long, StageBoundary>()
+    for (event in this) {
+        if (event.type != EventType.IMPORT && event.type != EventType.WAKE) continue
+        val marker = stageMarkers[event.original()?.name] ?: continue
+        times.getOrPut(event.at, ::StageBoundary).add(marker)
+    }
+    return times
+}
+
+/** At a shared boundary close the previous stage before opening the next, in either column order. */
+fun List<Event>.importedStages(): List<StageInterval> = buildList {
     var pending: ImportedStage? = null
     var start = 0L
-    for (event in sortedBy { it.at }) {
-        if (event.type != EventType.IMPORT && event.type != EventType.WAKE) continue
-        val name = event.tag()
-        val stage = name.stage() ?: continue
-        if (name == "${stage.name}_START") {
-            pending = stage
-            start = event.at
-        } else if (name == "${stage.name}_END" && stage == pending) {
-            if (event.at - start >= 1000) result += StageInterval(stage, start, event.at)
+    for ((at, boundary) in stageBoundaries()) {
+        val previous = pending
+        if (previous != null && previous in boundary.ends) {
+            if (at - start >= 1000) add(StageInterval(previous, start, at))
             pending = null
         }
+        if (boundary.starts.isNotEmpty()) {
+            // Skip competing starts and an isolated zero-length pair.
+            pending = boundary.starts.singleOrNull()?.takeIf { it == previous || it !in boundary.ends }
+            start = at
+        }
     }
-    return result
 }

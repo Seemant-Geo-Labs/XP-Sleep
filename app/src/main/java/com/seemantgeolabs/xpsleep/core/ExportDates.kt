@@ -38,11 +38,18 @@ internal class ExportDates(private val zone: ZoneId) {
         return emptyList()
     }
 
-    fun start(id: String, from: String): Long {
+    fun start(id: String, from: String, to: String = "", hours: Double? = null): Long {
         val beginnings = candidates(from)
         val precise = candidates(id).firstOrNull()
         if (precise != null && (beginnings.isEmpty() || beginnings.any { abs(precise - it) < MINUTE })) return precise
-        return requireNotNull(beginnings.firstOrNull())
+        val first = requireNotNull(beginnings.firstOrNull())
+        if (beginnings.size == 1 || hours == null) return first
+        // Resolve a repeated hour only when the end and duration agree to the source's minute precision.
+        val ends = candidates(to)
+        val duration = (hours * HOUR).toLong()
+        return beginnings.firstOrNull { start ->
+            ends.any { it - start in 1000..MAX_NIGHT && abs(it - start - duration) < MINUTE }
+        } ?: first
     }
 
     fun end(start: Long, to: String, hours: Double?): Long {
