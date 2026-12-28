@@ -33,6 +33,17 @@ python quality/emulator.py --serial emulator-5576 --avd XP_Sleep_API36 --classes
 
 The full device suite takes several minutes. One test interrupts a ringing service twice, waits for the first backup to ring and verifies that Android schedules exactly one later attempt. Allow screen and notification access, keep the emulator unlocked for Compose tests and avoid interacting with it until the run finishes.
 
+## Check the installable preview
+
+```sh
+./gradlew :app:assemblePreview
+python quality/preview.py
+```
+
+The check uses Android Build Tools 35.0.0 by default. Use `--build-tools PATH` for another installed version that supports `zipalign -P 16`. It verifies the signature, package, Android versions, alarm permissions, optional hardware, privacy settings, bundled model and licenses. It checks 16 KiB alignment in the APK and in each native library.
+
+The command prints two SHA-256 digests. The **APK** digest identifies that exact file. The **certificate** digest identifies the signing key. To check an update, pass `--certificate HEX` with the certificate digest from your trusted previous build. A locally signed preview verifies with its own key; check the source of the file before installing it.
+
 ## Virtual Bluetooth devices
 
 Use an Android Emulator with Netsim and Bluetooth enabled. Run only one emulator during this check. Grant **Nearby devices** in Android Settings for XP-Sleep first. Use a separate Python environment for the simulated peripherals:

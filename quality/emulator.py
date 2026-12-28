@@ -21,10 +21,13 @@ TEST = APKS / "androidTest/debug/app-debug-androidTest.apk"
 SUPPLEMENT = ROOT / "build/device-coverage"
 
 
-def adb_path() -> str:
+def android_sdk() -> Path:
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-    root = Path(sdk) if sdk else Path.home() / "AppData/Local/Android/Sdk"
-    return shutil.which("adb") or str(root / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
+    return Path(sdk) if sdk else Path.home() / "AppData/Local/Android/Sdk"
+
+
+def adb_path() -> str:
+    return shutil.which("adb") or str(android_sdk() / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
 
 
 def emulator(serial: str, *, only: bool = False) -> list[str]:
