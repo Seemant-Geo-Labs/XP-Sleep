@@ -45,14 +45,9 @@ internal fun SensorExplorer(n: Night, report: SensorReport) {
         Hint("Both readings in ${quantity(shared, "interval")}. The charts share a time scale. Each has its own range.")
         Gap()
     }
-    val zoom = listOf(0, 60, 15).filter { it * MINUTE < n.end - n.start }
-    if (zoom.size > 1) {
-        Choices(zoom, minutes, { if (it == 0) "Full session" else minutesText(it) }) {
-            center = time
-            minutes = it
-        }
-        if (minutes > 0) Hint("Ranges, counts and medians cover the full session.")
-        Gap(8)
+    ChartZoom(n, minutes) {
+        center = time
+        minutes = it
     }
     ReadingChart(window, report, trace, time, palette.primary, second != null, ::seek)
     if (second != null) ReadingChart(window, report, second, time, palette.secondary, true, ::seek)
@@ -66,6 +61,15 @@ internal fun SensorExplorer(n: Night, report: SensorReport) {
     if (type.isBreathing || second?.metric?.isBreathing == true) {
         Hint("Movement, placement and sensor fit can affect readings. A gap means no reading. These charts cannot identify breathing pauses or diagnose a sleep disorder.")
     }
+}
+
+@Composable
+private fun ChartZoom(n: Night, minutes: Int, change: (Int) -> Unit) {
+    val zoom = listOf(0, 60, 15).filter { it * MINUTE < n.end - n.start }
+    if (zoom.size < 2) return
+    Choices(zoom, minutes, { if (it == 0) "Full session" else minutesText(it) }, change)
+    if (minutes > 0) Hint("Ranges, counts and medians cover the full session.")
+    Gap(8)
 }
 
 @Composable

@@ -152,18 +152,21 @@ class Trends(index: JournalDays, val goal: Int, val days: Int, val until: LocalD
     private val starts = nights.map { it.bedMinute }
     val bedtime = clockMean(starts)
     val wake = clockMean(nights.map { it.wakeMinute })
-    val variationMin = if (starts.size < 2 || bedtime == null) null else
-        sqrt(starts.map { distance(it, bedtime).toDouble().pow(2) }.average()).roundToInt()
+    val variationMin = clockVariation(starts, bedtime)
     val midpoint = clockMean(nights.map { it.midMinute })
     val rhythm = Rhythm(nights, options.freeDays, options.sleepDay)
-    private val weekend = rhythm.freeMidpoint
-    private val weekday = rhythm.workMidpoint
-    val jetLag = if (weekend != null && weekday != null) distance(weekend, weekday) else null
+    val jetLag = rhythm.midpointDistance
     val tags by lazy { compareTags(nights) }
     val weekdays by lazy { groupWeekdays(logged) }
 
     companion object {
         fun distance(a: Int, b: Int) = min(abs(a - b), 1440 - abs(a - b))
+
+        private fun clockVariation(times: List<Int>, center: Int?): Int? {
+            if (times.size < 2 || center == null) return null
+            val sum = times.sumOf { distance(it, center).toDouble().pow(2) }
+            return sqrt(sum / times.size).roundToInt()
+        }
 
         /** Omit a typical time when the mean clock distance from it exceeds three hours. */
         fun clockMean(times: List<Int>): Int? {

@@ -66,6 +66,8 @@ class Rhythm(mains: List<Night>, val freeDays: Int = 96, sleepDay: SleepDay = Sl
     private val work = groups.second
     val freeMidpoint = middle(free)
     val workMidpoint = middle(work)
+    val midpointDistance get() = if (freeMidpoint != null && workMidpoint != null)
+        Trends.distance(freeMidpoint, workMidpoint) else null
     // Weight catch-up sleep by the number of scheduled workdays each week.
     val correctedMidpoint: Int? = when {
         work.size < 3 || free.size < 2 || freeMidpoint == null || workMidpoint == null -> null

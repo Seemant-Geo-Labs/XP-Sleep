@@ -208,22 +208,24 @@ class TrackingService : Service() {
             return
         }
         val data = reviewedState(intent)
-        val auto = intent?.getBooleanExtra("auto", false) == true
-        val smart = intent?.getBooleanExtra("smart", false) == true
-        if (auto && !canAutoStart(data.prefs, data.active != null, smart)) {
-            if (waiting == null) stopSelf()
-            return
-        }
-        if (intent == null && data.active == null) { stopSelf(); return }
-        if (auto && !smart && !waited && data.prefs.screenOffMin > 0) {
-            if (waiting == null) waitForScreen(data.prefs)
-            return
-        }
-        clearWait()
         val resumed = data.active != null
+        if (intent == null && !resumed) { stopSelf(); return }
+        val auto = intent?.getBooleanExtra("auto", false) == true
+        if (auto && !readyForAutoStart(data.prefs, resumed, intent.getBooleanExtra("smart", false), waited)) return
+        clearWait()
         if (resumed && countdown) throw StartRejected("Review your unfinished session first. No new alarm was set.")
         if (!resumed) startNew(data.prefs, requireNotNull(intent), auto)
         startEngine(resumed)
+    }
+
+    private fun readyForAutoStart(prefs: Preferences, resumed: Boolean, smart: Boolean, waited: Boolean): Boolean {
+        if (!canAutoStart(prefs, resumed, smart)) {
+            if (waiting == null) stopSelf()
+            return false
+        }
+        if (smart || waited || prefs.screenOffMin == 0) return true
+        if (waiting == null) waitForScreen(prefs)
+        return false
     }
 
     private fun reviewedState(intent: Intent?) = store.open().also { data ->

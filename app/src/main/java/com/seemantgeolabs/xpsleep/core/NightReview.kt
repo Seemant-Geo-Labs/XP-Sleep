@@ -95,15 +95,19 @@ enum class ReviewNote {
 /** A single observation points to the most relevant part of this report, without inferring a cause. */
 fun Night.reviewNote(usual: MorningComparison?): ReviewNote? {
     if (!eligible || nap) return null
-    val shorter = goalMin * 60 - sleepSec >= 1800
+    if (unknownSec >= 600 && unknownSec * 10 >= totalSec) return ReviewNote.INCOMPLETE
+    usual?.changeInSleep(goalMin * 60 - sleepSec >= 1800)?.let { return it }
     return when {
-        unknownSec >= 600 && unknownSec * 10 >= totalSec -> ReviewNote.INCOMPLETE
-        (usual?.latencyChangeSec ?: 0) >= 900 -> ReviewNote.SETTLING
-        (usual?.wakeCountChange ?: 0) >= 2 -> ReviewNote.INTERRUPTIONS
-        shorter && (usual?.bedShiftMin ?: 0) >= 30 -> ReviewNote.LATER_BED
-        shorter && (usual?.wakeShiftMin ?: 0) <= -30 -> ReviewNote.EARLIER_WAKE
         goalMin * 60 - totalSec >= 1800 -> ReviewNote.SHORT_WINDOW
         (usual?.durationMin ?: 0) >= 30 -> ReviewNote.LONGER_REST
         else -> null
     }
+}
+
+private fun MorningComparison.changeInSleep(shorter: Boolean): ReviewNote? = when {
+    (latencyChangeSec ?: 0) >= 900 -> ReviewNote.SETTLING
+    (wakeCountChange ?: 0) >= 2 -> ReviewNote.INTERRUPTIONS
+    shorter && (bedShiftMin ?: 0) >= 30 -> ReviewNote.LATER_BED
+    shorter && (wakeShiftMin ?: 0) <= -30 -> ReviewNote.EARLIER_WAKE
+    else -> null
 }

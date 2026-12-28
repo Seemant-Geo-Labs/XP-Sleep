@@ -156,9 +156,13 @@ data class Alarm(
         require(volume in 1..100 && fadeSec in 0..MAX_WAKE_SECONDS)
         require(tone != Tone.SILENT || vibrate)
         require(options.beat == WakeBeat.OFF || tone.supportsBeat)
+        require(options.soundDelaySec == 0 || vibrate && options.vibrationDelaySec == 0)
+        validateAudioFile()
+    }
+
+    private fun validateAudioFile() {
         require(audioUri.length < 2048 && (audioUri.isBlank() || audioUri.startsWith("content://")))
         require(tone != Tone.LOCAL || audioUri.isDocument())
-        require(options.soundDelaySec == 0 || vibrate && options.vibrationDelaySec == 0)
     }
 
     private fun validateDismissal() {

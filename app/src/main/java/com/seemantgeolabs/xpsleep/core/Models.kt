@@ -272,7 +272,8 @@ data class Night(
     fun checked(): Night = apply {
         require(id.isId() && zone.length <= 80)
         ZoneId.of(zone)
-        checkTiming()
+        require(start in 0..LAST_START && end - start in 1000..MAX_NIGHT)
+        checkSleepSummary()
         checkReadings(avgBpm, avgRmssd, avgOxygen, avgBreaths, noiseDb, avgLux)
         wakeHistory?.checked()
         quietHrv?.checkBounds(start, end)
@@ -292,8 +293,7 @@ data class Night(
         require(starredCount in 0..clipCount)
     }
 
-    private fun checkTiming() {
-        require(start in 0..LAST_START && end - start in 1000..MAX_NIGHT)
+    private fun checkSleepSummary() {
         require(goalMin in 1..1440 && sleepSec in 0..totalSec && unknownSec in 0..totalSec - sleepSec)
         if (source == Source.TIMER) require(unknownSec == 0 || pendingTimer)
         latencySec.checkRange(0..totalSec)

@@ -56,16 +56,21 @@ private fun Alarm.retainedTime(previous: Alarm, since: Long, at: Long, zone: Zon
     return candidate.takeIf { it <= at && next(since - 1, zone) == it }
 }
 
-/** A metadata edit cannot cancel a snooze on an already consumed one-time alarm. */
-fun List<Alarm>.withAlarm(
-    draft: Alarm, armedAt: Long?, at: Long, zone: ZoneId = ZoneId.systemDefault(),
-): List<Alarm> {
+private fun List<Alarm>.validateEdit(draft: Alarm): Alarm? {
     draft.checked()
     val previous = firstOrNull { it.id == draft.id }
     require(draft.kind != AlarmKind.GOAL || none { it.kind == AlarmKind.GOAL && it.id != draft.id }) {
         "A sleep goal alarm is already set. Check Alarms before starting another."
     }
     require(size < 300 || previous != null) { "Remove an alarm to add another." }
+    return previous
+}
+
+/** A metadata edit cannot cancel a snooze on an already consumed one-time alarm. */
+fun List<Alarm>.withAlarm(
+    draft: Alarm, armedAt: Long?, at: Long, zone: ZoneId = ZoneId.systemDefault(),
+): List<Alarm> {
+    val previous = validateEdit(draft)
     val since = maxOf(armedAt ?: at + 1, at - DELIVERY_GRACE)
     val imminent = previous != null && since <= at && draft.retainedTime(previous, since, at, zone) != null
     val updated = if (imminent) draft else draft.prepared(at, zone)

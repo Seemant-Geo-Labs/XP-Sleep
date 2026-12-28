@@ -199,6 +199,11 @@ private fun Metrics(n: Night, samples: List<Sample>) {
     n.avgBreaths?.let { StatLine("Mean breath estimate", "$it / min") }
     (n.avgRmssd ?: samples.mapNotNull { it.rmssd }.mean())?.let { StatLine("Mean HRV · RMSSD", "$it ms") }
     (n.avgLux ?: samples.mapNotNull { it.lux }.mean())?.let { StatLine("Mean light", "$it lx") }
+    ImportedMetrics(n)
+}
+
+@Composable
+private fun ImportedMetrics(n: Night) {
     n.importedCycles?.let { StatLine("Imported cycles", it.toString()) }
     n.importedDeep?.let { StatLine("Imported deep sleep value", it.toString()) }
     n.importedNoise?.let { StatLine("Imported noise value", it.toString()) }

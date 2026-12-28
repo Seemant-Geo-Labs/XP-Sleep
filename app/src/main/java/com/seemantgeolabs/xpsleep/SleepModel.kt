@@ -141,16 +141,9 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
     }
     fun back() { if (nested) navigate(stack.dropLast(1)) }
     fun open(intent: Intent) {
-        if (intent.component?.className == CLOCK_ALIAS) {
-            openClock(intent)
-            return
-        }
-        if (intent.component?.className == SleepWidget.START_ALIAS) {
-            home()
-            if (intent.hasExtra("timerOnly")) {
-                shortcutStart = if (intent.getBooleanExtra("timerOnly", false)) TrackingShortcut.TIMER else TrackingShortcut.TRACK
-            }
-            return
+        when (intent.component?.className) {
+            CLOCK_ALIAS -> return openClock(intent)
+            SleepWidget.START_ALIAS -> return openWidget(intent)
         }
         if (intent.action == Intent.ACTION_MAIN && !intent.hasExtra("page") && !saved.contains("pages")) {
             openingLauncher = true
@@ -169,6 +162,12 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
             "sounds" -> home(Page.SOUNDS)
             "detail" -> intent.getStringExtra("id")?.takeIf { it.isId() }?.let { report(it) }
         }
+    }
+
+    private fun openWidget(intent: Intent) {
+        home()
+        if (!intent.hasExtra("timerOnly")) return
+        shortcutStart = if (intent.getBooleanExtra("timerOnly", false)) TrackingShortcut.TIMER else TrackingShortcut.TRACK
     }
 
     private fun openClock(intent: Intent) {
