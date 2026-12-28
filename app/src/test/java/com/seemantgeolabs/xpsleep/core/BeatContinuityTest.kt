@@ -46,6 +46,19 @@ class BeatContinuityTest {
         assertNull(beats.take(false))
     }
 
+    @Test fun packetsDeliveredTogetherCanFormABeatRunButCannotBridgeALostConnection() {
+        beats.add(HeartReading(60, listOf(1000, 980)), time)
+        beats.add(HeartReading(60, listOf(1000)), time)
+        assertEquals(20, beats.live(time))
+        assertEquals(20, beats.take(false))
+        val evidence = ActivityEvidence()
+        evidence.pulse(time)
+        evidence.pulseLost()
+        evidence.pulse(time)
+        evidence.pulse(time + 4000)
+        assertEquals(setOf(SignalMetric.HEART), evidence.take(8))
+    }
+
     @Test fun aReversedTimestampAndARejectedPacketBreakTheLiveRun() {
         beats.add(regular, time)
         assertNull(beats.live(time - 1))

@@ -164,6 +164,8 @@ class AlarmTest {
         val detector = FlipDetector()
         assertFalse(detector.update(1500, 9f))
         assertFalse(detector.update(1950, 9f))
+        // A contradictory callback at the same timestamp cannot start the opposite face early.
+        assertFalse(detector.update(1950, -9f))
         assertFalse(detector.update(800, -9f))
         assertFalse(detector.update(1250, -9f))
         assertFalse(detector.update(2000, -9f))

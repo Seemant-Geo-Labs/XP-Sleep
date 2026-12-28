@@ -54,6 +54,24 @@ class WakeHistoryTest {
         assertEquals(listOf(timeout), EventIndex(listOf(timeout, Event(at, EventType.STOP))).forFilter("Alarms"))
     }
 
+    @Test fun aSecondSnoozeAddsOnlyTheRemainingMinutesToWakeHistory() {
+        val first = requireNotNull(alarm.followUp(at, true, minutes = 5))
+        val due = requireNotNull(first.fixed)
+        val followUp = Ring(Due(first, due), due, clock = clock)
+        val second = requireNotNull(first.followUp(due, true, minutes = 5))
+        val response = AlarmResponse(followUp, second)
+        assertEquals(3, response.snoozeMinutes)
+        assertEquals(due + 3 * MINUTE, second.fixed)
+        assertFalse(second.canSnooze)
+        val events = listOf(
+            Event(at, EventType.ALARM, wake = early.wakeMark(EventType.ALARM)),
+            Event(at, EventType.SNOOZE, wake = early.wakeMark(EventType.SNOOZE, AlarmResponse(early, first).snoozeMinutes)),
+            Event(due, EventType.ALARM, wake = followUp.wakeMark(EventType.ALARM)),
+            Event(due, EventType.SNOOZE, wake = followUp.wakeMark(EventType.SNOOZE, response.snoozeMinutes)),
+        )
+        assertEquals(WakeHistory(2, 2, 8, 480), events.wakeHistory())
+    }
+
     @Test fun wakeHistoryFollowsTheTimelineAndConfirmedTimerAcrossExport() {
         val end = start + 6 * HOUR
         val samples = List(6) { Sample(start + it * HOUR, 3600, Phase.QUIET) }
