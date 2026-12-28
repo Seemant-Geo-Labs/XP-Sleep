@@ -51,4 +51,4 @@ internal fun Preferences.enableAutoStart(reviewed: BedtimeStart): Preferences {
     return copy(autoTrack = true)
 }
 
-fun Preferences.stillWaitingFor(planned: Preferences) = autoTrack && bedtimeStart() == planned.bedtimeStart()
+internal fun Preferences.stillWaitingFor(planned: BedtimeStart) = autoTrack && bedtimeStart() == planned

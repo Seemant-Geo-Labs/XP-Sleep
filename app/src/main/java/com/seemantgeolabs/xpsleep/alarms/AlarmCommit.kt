@@ -19,6 +19,8 @@ data class ClockState(
     val timebase: Timebase? = null,
     val deadlines: Map<String, Long> = emptyMap(),
     val bedtimeInputs: BedtimeInputs = BedtimeInputs(),
+    val chargeOnly: Boolean = true,
+    val screenOffMin: Int = 0,
     @Transient val problem: ScheduleProblem? = null,
     @Transient val snoozeFailed: Boolean = false,
 ) {
@@ -28,6 +30,11 @@ data class ClockState(
     fun wakeDue(at: Long) = waking || planned?.at?.let { it in at - DELIVERY_GRACE..at + 2000 } == true
     // At bedtime, the automatic start already posts a notice or explains why it was skipped.
     val bedtimePrompt get() = remindMin > 0 || remindMin == 0 && !autoTrack
+
+    internal fun withBedtime(prefs: Preferences) =
+        copy(bedtime = prefs.bedtime, remindMin = prefs.remindMin, autoTrack = prefs.autoTrack,
+            schedule = prefs.schedule, use24h = prefs.use24h, privacyScreen = prefs.privacyScreen,
+            bedtimeInputs = prefs.bedtimeInputs(), chargeOnly = prefs.chargeOnly, screenOffMin = prefs.screenOffMin)
 
     internal fun deadline(alarm: Alarm) = deadlines[alarm.id] ?: planned?.takeIf { it.alarm.id == alarm.id }?.at
 

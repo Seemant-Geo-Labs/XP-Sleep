@@ -99,8 +99,8 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
             runCatching {
                 withContext(serial) {
                     context.channels()
-                    val data = store.open()
-                    clock.setBedtime(data.prefs)
+                    store.open()
+                    store.syncBedtime()
                     clock.reschedule(foreground = true)
                 }
             }.onSuccess { initialScreen(); cleanAudio() }.onFailure { loadError = true }
@@ -236,7 +236,7 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
     fun settings(change: (Preferences) -> Preferences) = work(job = {
         val wasTimer = library.value.prefs.timerOnly
         val prefs = store.configure(change)
-        clock.setBedtime(prefs)
+        store.syncBedtime()
         if (wasTimer != prefs.timerOnly) HomeWidget.refresh(context)
     })
 

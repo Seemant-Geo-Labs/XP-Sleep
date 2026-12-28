@@ -12,6 +12,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.AlarmService
+import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
 import com.seemantgeolabs.xpsleep.audio.SoundService
 import com.seemantgeolabs.xpsleep.core.Alarm
 import com.seemantgeolabs.xpsleep.core.MINUTE
@@ -138,7 +139,8 @@ class SoundDeliveryTest {
         }
         assertThrows(IllegalStateException::class.java) { SoundService.start(missing, first) }
         assertThrows(IllegalStateException::class.java) { TrackingService.start(missing) }
-        assertThrows(IllegalStateException::class.java) { TrackingService.start(missing, auto = true) }
+        val request = ScheduledStart.Smart(System.currentTimeMillis(), first.alarmDefaults)
+        assertThrows(IllegalStateException::class.java) { TrackingService.start(missing, scheduled = request) }
         assertNull(SoundService.current.value)
         assertNull(TrackingService.live.value.running)
         assertFalse(TrackingService.live.value.starting)

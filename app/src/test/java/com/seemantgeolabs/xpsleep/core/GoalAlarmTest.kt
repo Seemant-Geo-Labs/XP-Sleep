@@ -108,6 +108,9 @@ class GoalAlarmTest {
             assertThrows(IllegalArgumentException::class.java) { plan.toAlarm(start, changed) }
         }
         assertEquals(goal.fixed, plan.toAlarm(start, prefs.copy(bedtime = 42)).fixed)
+        val automaticOnly = prefs.copy(chargeOnly = false, screenOffMin = 10)
+        assertEquals(plan, automaticOnly.goalAlarm())
+        assertEquals(goal.fixed, plan.toAlarm(start, automaticOnly).fixed)
         val other = Alarm(minute = 0)
         val alarms = listOf(other).withAlarm(goal, null, start, zone)
         assertEquals(listOf(other, goal), alarms)

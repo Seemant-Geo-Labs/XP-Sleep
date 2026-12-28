@@ -100,13 +100,28 @@ class BedtimeFlowTest : TrackingFixture() {
         assertNull(store.checkpoint())
         assertEquals(delayed, store.state.value.prefs)
         plan(delayed.copy(delayMin = 20, noise = true, sonar = true))
-        TrackingService.start(context, auto = true, smart = true)
+        val alarm = Alarm(days = 127, minute = (scheduled + 65 * MINUTE).local().toLocalTime().minutes(),
+            smartMin = 20, options = WakeOptions(smartStart = true))
+        clock.schedule(alarm)
+        context.sendBroadcast(Intent(context, AlarmReceiver::class.java).setAction(AlarmClock.WINDOW)
+            .putExtra("id", alarm.id).putExtra("at", scheduled))
         waitFor("Pause")
         val run = requireNotNull(live.running)
         assertTrue(run.auto)
         assertEquals(run.start, run.delayUntil)
         assertFalse(run.prefs.usesMic)
         assertNull(live.waiting)
+        assertEquals(Due(alarm, scheduled + 65 * MINUTE), clock.book.planned)
+    }
+
+    @Test fun aChangeInTheAlarmScheduleAloneEndsTheScreenOffWait() {
+        val pending = plan()
+        clock.setBedtime(delayed.copy(autoTrack = false))
+        ui.waitUntil(5000) { live.waiting == null && notice() == null }
+        assertEquals(delayed, store.state.value.prefs)
+        assertNull(store.checkpoint())
+        assertNull(live.running)
+        assertFalse(shell("dumpsys alarm").contains(pending.id))
     }
 
     private fun wake() {

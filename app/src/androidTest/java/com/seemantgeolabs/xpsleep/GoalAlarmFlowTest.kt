@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.timebase
@@ -203,8 +204,14 @@ class GoalAlarmFlowTest : TrackingFixture() {
         assertNull(clock.book.planned)
         assertNull(store.state.value.active)
         assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, NapSettings(), goal = original) }
-        assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, auto = true, goal = original) }
-        assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, smart = true, goal = original) }
+        val bedtime = ScheduledStart.Bedtime(now(), store.open().prefs.bedtimeStart())
+        val smart = ScheduledStart.Smart(now(), Alarm())
+        for (request in listOf(bedtime, smart)) {
+            assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, scheduled = request, goal = original) }
+            assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, NapSettings(), scheduled = request) }
+            assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, tags = listOf("Rest"), scheduled = request) }
+            assertThrows(IllegalArgumentException::class.java) { TrackingService.start(context, review = byteArrayOf(), scheduled = request) }
+        }
     }
 
     @Test fun permissionResultsCannotStartSensorsAfterATimerRequestOrResumeTheWrongSession() {

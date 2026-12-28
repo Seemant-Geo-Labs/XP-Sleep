@@ -2,7 +2,6 @@ package com.seemantgeolabs.xpsleep.alarms
 
 import android.app.AlarmManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -10,7 +9,6 @@ import android.os.SystemClock
 import com.seemantgeolabs.xpsleep.XpSleep
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.*
-import com.seemantgeolabs.xpsleep.tracking.TrackingService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -174,6 +172,13 @@ class AlarmClock internal constructor(
         }
     }
 
+    /** The journal holds its preference lock. Keep schedule edits out until the checkpoint commits. */
+    @Synchronized internal fun startScheduled(request: ScheduledStart, prefs: Preferences, commitJournal: () -> Unit) {
+        require(request !is ScheduledStart.Bedtime || request.plan.screenOffMin == 0)
+        require(book.allows(request, prefs, now())) { "Your tracking schedule changed." }
+        commitJournal()
+    }
+
     @Synchronized fun remove(id: String, expected: Alarm? = null) {
         checkCurrent(id, expected)
         arm(book.copy(alarms = book.alarms.filterNot { it.id == id || it.parent == id }), reversible = exact)
@@ -274,11 +279,6 @@ class AlarmClock internal constructor(
         val fresh = recovered()
         if (fresh != book) arm(fresh)
     }
-
-    private fun ClockState.withBedtime(prefs: Preferences) =
-        copy(bedtime = prefs.bedtime, remindMin = prefs.remindMin, autoTrack = prefs.autoTrack,
-            schedule = prefs.schedule, use24h = prefs.use24h, privacyScreen = prefs.privacyScreen,
-            bedtimeInputs = prefs.bedtimeInputs())
 
     @Synchronized fun setBedtime(prefs: Preferences) {
         val next = book.withBedtime(prefs)
@@ -435,50 +435,3 @@ class AlarmClock internal constructor(
 }
 
 internal enum class RingTimeout { STALE, MISSED, ESCALATED }
-
-class AlarmReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        context.channels()
-        val clock = AlarmClock.get(context)
-        when (intent.action) {
-            AlarmClock.FIRE -> clock.fire(intent.getStringExtra("id").orEmpty(), intent.getLongExtra("at", 0), smart = false)
-            AlarmClock.RESTORE, AlarmClock.GUARD ->
-                intent.getStringExtra(AlarmClock.RETRY)?.let { clock.resumeRinging(it) }
-            AlarmClock.CONFIRM -> clock.confirm(intent.getStringExtra("id").orEmpty(), intent.getLongExtra("at", 0))
-            AlarmClock.CHECK_READY -> clock.refreshChecks()
-            AlarmClock.WINDOW, AlarmClock.ROUTINE -> early(context, clock, intent)
-            AlarmClock.REMIND, AlarmClock.AUTO -> bedtime(context, clock, intent)
-            else -> clock.reschedule(intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED)
-        }
-    }
-
-    private fun bedtime(context: Context, clock: AlarmClock, intent: Intent) {
-        clock.reminders()
-        val live = TrackingService.live.value
-        if (!context.unlocked() || live.running != null || live.waiting != null || live.starting) return
-        val automatic = intent.action == AlarmClock.AUTO
-        if (!clock.book.acceptsBedtime(intent.getLongExtra("at", 0), now(), automatic)) return
-        if (automatic && runCatching { TrackingService.start(context, auto = true) }.isSuccess) return
-        bedtimeNotification(context)
-    }
-
-    private fun early(context: Context, clock: AlarmClock, intent: Intent) {
-        val id = intent.getStringExtra("id")
-        val at = intent.getLongExtra("at", 0)
-        val window = intent.action == AlarmClock.WINDOW
-        clock.alarmReminders()
-        if (!context.unlocked() || TrackingService.live.value.running != null) return
-        val book = clock.book
-        val alarm = book.alarmForReminder(id, at, now(), window) ?: return
-        if (window && runCatching { TrackingService.start(context, auto = true, smart = true) }.isSuccess) return
-        val name = if (book.privacyScreen || alarm.title.isBlank()) "Your alarm" else alarm.label
-        val message = if (window) "Open the app to track your smart wake-up window."
-        else "$name is coming up. Get ready for bed."
-        bedtimeNotification(context, message)
-    }
-}
-
-fun bedtimeNotification(context: Context, text: String = "Open XP-Sleep to start tracking.") {
-    context.post(BED_ID, context.notice(BED, "Time to wind down", text)
-        .setAutoCancel(true).setContentIntent(context.openApp()).build())
-}

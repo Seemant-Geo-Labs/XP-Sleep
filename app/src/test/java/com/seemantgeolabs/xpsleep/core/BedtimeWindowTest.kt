@@ -44,15 +44,16 @@ class BedtimeWindowTest {
     }
 
     @Test fun editsToTheStartRuleCancelTheWaitAndSavedPreferencesNeedAutomationConsent() {
-        assertTrue(pending.stillWaitingFor(pending))
-        assertTrue(pending.copy(noise = true, goalMin = 500).stillWaitingFor(pending))
+        val plan = pending.bedtimeStart()
+        assertTrue(pending.stillWaitingFor(plan))
+        assertTrue(pending.copy(noise = true, goalMin = 500).stillWaitingFor(plan))
         for (other in listOf(pending.copy(autoTrack = false), pending.copy(screenOffMin = 0),
             pending.copy(bedtime = 1300), pending.copy(schedule = BedSchedule(31)), pending.copy(chargeOnly = false),
-            pending.copy(timerOnly = true))) assertFalse(other.stillWaitingFor(pending))
+            pending.copy(timerOnly = true))) assertFalse(other.stillWaitingFor(plan))
         val restored = json.decodeFromString<Preferences>(json.encodeToString(pending)).checked()
         assertEquals(pending, restored)
         val options = RestoreOptions(preferences = true)
-        assertFalse(options.restoredPreferences(restored).stillWaitingFor(pending))
+        assertFalse(options.restoredPreferences(restored).stillWaitingFor(plan))
         assertEquals(pending, options.copy(automation = true).restoredPreferences(restored))
         assertEquals(0, json.decodeFromString<Preferences>("{}").screenOffMin)
     }

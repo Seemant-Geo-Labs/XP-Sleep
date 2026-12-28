@@ -9,6 +9,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
+import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
+import com.seemantgeolabs.xpsleep.alarms.allows
 import com.seemantgeolabs.xpsleep.alarms.bedtimeNotification
 import com.seemantgeolabs.xpsleep.audio.SoundService
 import com.seemantgeolabs.xpsleep.core.*
@@ -34,13 +36,17 @@ class TrackingService : Service() {
         private const val START = "start"
         val live = MutableStateFlow(Live())
 
-        fun start(context: Context, nap: NapSettings? = null, auto: Boolean = false,
-                  tags: List<String> = emptyList(), smart: Boolean = false, goal: GoalAlarm? = null,
-                  review: ByteArray? = null) {
-            require(goal == null || nap == null && !auto && !smart)
+        internal fun start(
+            context: Context, nap: NapSettings? = null, tags: List<String> = emptyList(), goal: GoalAlarm? = null,
+            review: ByteArray? = null, scheduled: ScheduledStart? = null,
+        ) {
+            require(goal == null || nap == null)
+            require(scheduled !is ScheduledStart.ScreenOff)
+            require(scheduled == null || nap == null && goal == null && tags.isEmpty() && review == null)
             val intent = Intent(context, TrackingService::class.java)
-                .setAction(START).putExtra("nap", nap?.let { json.encodeToString(it.checked()) }).putExtra("auto", auto)
-                .putExtra("smart", smart).putExtra("goal", goal?.let { json.encodeToString(it) })
+                .setAction(START).putExtra("nap", nap?.let { json.encodeToString(it.checked()) })
+                .putExtra("goal", goal?.let { json.encodeToString(it) })
+                .putExtra("scheduled", scheduled?.let { json.encodeToString<ScheduledStart>(it) })
                 .putExtra("review", review)
                 .putStringArrayListExtra("tags", ArrayList(tags))
             checkNotNull(context.startForegroundService(intent))
@@ -177,7 +183,7 @@ class TrackingService : Service() {
         }
         launchSafe {
             lastStartId = startId
-            if (start) startTracking(intent) else dispatch(requireNotNull(intent))
+            if (start) receiveStart(intent) else dispatch(requireNotNull(intent))
         }
         return START_STICKY
     }
@@ -224,7 +230,17 @@ class TrackingService : Service() {
         if (intent.action == PAUSE) HomeWidget.refresh(this)
     }
 
-    private fun startTracking(intent: Intent?, waited: Boolean = false) {
+    private fun receiveStart(intent: Intent?) {
+        val request = intent?.getStringExtra("scheduled")?.let { json.decodeFromString<ScheduledStart>(it) }
+        // Unbound automatic commands from earlier builds must never turn into manual sensor starts.
+        if (intent?.getBooleanExtra("auto", false) == true || request is ScheduledStart.ScreenOff) {
+            if (tracker == null && waiting == null) stopSelf(lastStartId)
+            return
+        }
+        startTracking(intent, request)
+    }
+
+    private fun startTracking(intent: Intent?, scheduled: ScheduledStart?) {
         val countdown = intent?.getStringExtra("goal") != null || intent?.getStringExtra("nap") != null
         tracker?.let { engine ->
             if (countdown) live.value = engine.rejectCountdown()
@@ -233,26 +249,25 @@ class TrackingService : Service() {
         val data = reviewedState(intent)
         val resumed = data.active != null
         if (intent == null && !resumed) return stopSelf(lastStartId)
-        val auto = intent?.getBooleanExtra("auto", false) == true
-        if (auto && !readyForAutoStart(data.prefs, resumed, intent.getBooleanExtra("smart", false), waited)) return
+        if (scheduled != null && !readyForAutoStart(data.prefs, resumed, scheduled)) return
         clearWait()
         if (resumed && countdown) throw StartRejected("Review your unfinished session first. No new alarm was set.")
         val sensors = SessionSensors(this)
         try {
-            val access = if (resumed) null else startNew(data.prefs, requireNotNull(intent), auto, sensors)
+            val access = if (resumed) null else startNew(data.prefs, requireNotNull(intent), scheduled, sensors)
             startEngine(access, sensors)
         } finally {
             sensors.takeInput()?.close()
         }
     }
 
-    private fun readyForAutoStart(prefs: Preferences, resumed: Boolean, smart: Boolean, waited: Boolean): Boolean {
-        if (!canAutoStart(prefs, resumed, smart)) {
+    private fun readyForAutoStart(prefs: Preferences, resumed: Boolean, request: ScheduledStart): Boolean {
+        if (resumed || !AlarmClock.get(this).book.allows(request, prefs, now()) || !hasPower(prefs, request)) {
             if (waiting == null) stopSelf(lastStartId)
             return false
         }
-        if (smart || waited || prefs.screenOffMin == 0) return true
-        if (waiting == null) waitForScreen(prefs)
+        if (request !is ScheduledStart.Bedtime || request.plan.screenOffMin == 0) return true
+        if (waiting == null) waitForScreen(request.plan)
         return false
     }
 
@@ -297,8 +312,8 @@ class TrackingService : Service() {
         runTimer(engine)
     }
 
-    private fun waitForScreen(prefs: Preferences) {
-        val watch = BedtimeWatch(this, scope, prefs) { id, on, cancel -> launchSafe { updateWait(id, on, cancel) } }
+    private fun waitForScreen(plan: BedtimeStart) {
+        val watch = BedtimeWatch(this, scope, plan) { id, on, cancel -> launchSafe { updateWait(id, on, cancel) } }
         waiting = watch
         notifications().cancel(BED_ID)
         ServiceCompat.startForeground(this, TRACK_ID, watch.notification(), trackingType)
@@ -316,7 +331,7 @@ class TrackingService : Service() {
         clearWait()
         if (result == BedtimeDecision.START) {
             live.value = Live(starting = true)
-            startTracking(Intent(START).putExtra("auto", true), waited = true)
+            startTracking(Intent(START), watch.request)
         } else {
             live.value = Live()
             stopSelf(lastStartId)
@@ -354,23 +369,20 @@ class TrackingService : Service() {
         if (changed) HomeWidget.refresh(this)
     }
 
-    private fun canAutoStart(prefs: Preferences, alreadyActive: Boolean, smart: Boolean): Boolean {
-        if (alreadyActive || AlarmClock.get(this).book.wakeDue(now())) return false
-        if (smart) return !prefs.timerOnly
-        if (!prefs.autoTrack) return false
-        if (prefs.chargeOnly && !charging()) {
-            bedtimeNotification(this, "Auto-start skipped because the phone isn’t charging.")
-            return false
-        }
-        return true
+    private fun hasPower(prefs: Preferences, request: ScheduledStart): Boolean {
+        if (request is ScheduledStart.Smart || !prefs.chargeOnly || charging()) return true
+        bedtimeNotification(this, "Auto-start skipped because the phone isn’t charging.")
+        return false
     }
 
     private fun charging() = battery.current?.charging ?: getSystemService(BatteryManager::class.java).isCharging
 
-    private fun startNew(prefs: Preferences, intent: Intent, auto: Boolean, sensors: SessionSensors): SensorAccess = try {
+    private fun startNew(
+        prefs: Preferences, intent: Intent, scheduled: ScheduledStart?, sensors: SessionSensors,
+    ): SensorAccess = try {
         val nap = intent.getStringExtra("nap")?.let { json.decodeFromString<NapSettings>(it).checked() }
         val goal = intent.getStringExtra("goal")?.let { json.decodeFromString<GoalAlarm>(it) }
-        val chosen = prefs.forSession(nap != null, auto, intent.getBooleanExtra("smart", false))
+        val chosen = prefs.forSession(nap != null, scheduled != null, scheduled is ScheduledStart.Smart)
         val access = upgrade(chosen)
         val start = now()
         val countdown = prefs.sessionCountdown(start, nap, goal, access, battery.current, sensors::checkSonar)
@@ -378,11 +390,11 @@ class TrackingService : Service() {
         val run = Running(
             start, chosen, napMin = nap?.duration ?: 0, napAlarmId = alarm?.takeIf { nap != null }?.id,
             goalAlarmId = alarm?.takeIf { goal != null }?.id,
-            powerNap = countdown?.waitForRest == true, auto = auto,
+            powerNap = countdown?.waitForRest == true, auto = scheduled != null,
             fixedWithoutSensor = countdown?.fixedWithoutSensor == true,
             tags = intent.getStringArrayListExtra("tags").orEmpty(), clock = timebase(),
         )
-        store.begin(run, alarm, prefs, nap)
+        store.begin(run, alarm, prefs, nap, scheduled)
         access
     } catch (e: IllegalArgumentException) {
         throw StartRejected(e.message ?: "Check Alarms and try again.")

@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.ClockState
+import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
+import com.seemantgeolabs.xpsleep.alarms.allows
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.data.Library
 import com.seemantgeolabs.xpsleep.data.SleepStore
@@ -26,7 +28,7 @@ import java.io.Closeable
 internal class BedtimeWatch(
     private val context: Context,
     scope: CoroutineScope,
-    private val planned: Preferences,
+    planned: BedtimeStart,
     private val onChange: (id: String, screenOn: Boolean, cancel: Boolean) -> Unit,
 ) : Closeable {
     companion object {
@@ -38,6 +40,7 @@ internal class BedtimeWatch(
     private val power = context.getSystemService(PowerManager::class.java)
     private val clock = AlarmClock.get(context)
     private val library = SleepStore.get(context).state
+    val request = ScheduledStart.ScreenOff(planned)
     var window = BedtimeWindow(SystemClock.elapsedRealtime(), planned.screenOffMin)
         private set
     private val id = window.id
@@ -61,11 +64,11 @@ internal class BedtimeWatch(
         onChange(id, false, true)
     }
 
-    private fun obsolete(data: Library, alarms: ClockState) = data.active != null ||
-        !data.prefs.stillWaitingFor(planned) || alarms.waking
+    private fun obsolete(data: Library, alarms: ClockState) =
+        data.active != null || !alarms.allows(request, data.prefs, now())
 
     fun check(screenOn: Boolean, charging: Boolean): BedtimeDecision {
-        if (obsolete(library.value, clock.book) || planned.chargeOnly && !charging) return BedtimeDecision.SKIP
+        if (obsolete(library.value, clock.book) || request.plan.chargeOnly && !charging) return BedtimeDecision.SKIP
         val elapsed = SystemClock.elapsedRealtime()
         if (screenOn) window = window.screen(elapsed, true)
         window = window.screen(elapsed, power.isInteractive)

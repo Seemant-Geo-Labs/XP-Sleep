@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.database.sqlite.transaction
 import com.seemantgeolabs.xpsleep.XpSleep
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
+import com.seemantgeolabs.xpsleep.alarms.ScheduledStart
 import com.seemantgeolabs.xpsleep.core.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,6 +86,11 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         val prefs = value("prefs")?.let { json.decodeFromString<Preferences>(it) } ?: Preferences()
         val active = value("active")?.let { json.decodeFromString<Running>(it) }
         return Library(prefs = prefs, active = active)
+    }
+
+    /** Always take the journal lock first, as in begin() and restore(). */
+    @Synchronized internal fun syncBedtime() {
+        AlarmClock.get(context).setBedtime(trackingState().prefs)
     }
 
     @Synchronized fun open(): Library {
@@ -297,10 +303,32 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
         if (expired.isNotEmpty()) refresh()
     }
 
-    @Synchronized fun begin(
+    @Synchronized internal fun begin(
         run: Running, alarm: Alarm? = null, expected: Preferences? = null, nap: NapSettings? = null,
+        scheduled: ScheduledStart? = null,
     ) {
         val library = open()
+        validateStart(library, run, expected, alarm)
+        require(scheduled == null || run.auto && alarm == null && nap == null)
+        val settings = if (nap == null) library.prefs else library.prefs.copy(napDefaults = nap.checked())
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("live", null, null)
+            put("active", json.encodeToString(run))
+            if (settings != library.prefs) put("prefs", json.encodeToString(settings))
+            when {
+                scheduled != null -> AlarmClock.get(context).startScheduled(scheduled, settings) { db.commitJournal() }
+                alarm != null -> AlarmClock.get(context).startCountdown(alarm) { db.commitJournal() }
+                else -> db.commitJournal()
+            }
+        } finally {
+            if (db.inTransaction()) db.endTransaction()
+        }
+        mutable.value = library.copy(active = run, prefs = settings)
+    }
+
+    private fun validateStart(library: Library, run: Running, expected: Preferences?, alarm: Alarm?) {
         require(library.active == null) { "A session is already active." }
         require(expected == null || expected == library.prefs) { "Tracking settings changed. Review your setup and try again." }
         require(run.start in 0..LAST_START && run.id.isId())
@@ -312,19 +340,6 @@ class SleepStore internal constructor(private val context: Context) : SQLiteOpen
             val id = if (alarm.kind == AlarmKind.NAP) run.napAlarmId else run.goalAlarmId
             require(alarm.id == id)
         }
-        val settings = if (nap == null) library.prefs else library.prefs.copy(napDefaults = nap.checked())
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("live", null, null)
-            put("active", json.encodeToString(run))
-            if (settings != library.prefs) put("prefs", json.encodeToString(settings))
-            if (alarm == null) db.commitJournal()
-            else AlarmClock.get(context).startCountdown(alarm) { db.commitJournal() }
-        } finally {
-            if (db.inTransaction()) db.endTransaction()
-        }
-        mutable.value = library.copy(active = run, prefs = settings)
     }
 
     private fun SQLiteDatabase.commitJournal() {
