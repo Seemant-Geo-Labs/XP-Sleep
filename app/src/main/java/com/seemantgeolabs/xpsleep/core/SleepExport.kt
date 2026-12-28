@@ -42,9 +42,19 @@ internal object ExportTimes {
             val offset = offset(n, label, times.lastOrNull() ?: -1) ?: return evenlySpaced()
             times += offset
         }
-        if (times.last() == total && times.first() > 0) return listOf(0) + times
+        if (times.first() > 0 && endsAtLastLabel(n, labels.last(), times.last())) {
+            times[times.lastIndex] = total
+            return listOf(0) + times
+        }
         if (times.last() == total) return evenlySpaced()
         return times + total
+    }
+
+    private fun endsAtLastLabel(n: Night, label: String, last: Int): Boolean {
+        if (last == n.totalSec) return true
+        if (label.count { it == ':' } != 1) return false
+        val minute = n.end.local(n.zoneId).withSecond(0).withNano(0).toInstant().toEpochMilli()
+        return (minute - n.start) / 1000 == last.toLong()
     }
 
     private fun offset(n: Night, label: String, previous: Int): Int? {
@@ -127,12 +137,16 @@ data class StageInterval(val stage: ImportedStage, val start: Long, val end: Lon
 
 internal fun Event.isVitalReading() = observation() != null
 
-private data class StageMarker(val stage: ImportedStage, val starts: Boolean)
+/** A tracking gap has two boundaries in the source but no sleep stage to display. */
+private class IntervalKind(val stage: ImportedStage?)
+private class SourceMarker(val kind: IntervalKind, val starts: Boolean)
 
-private val stageMarkers = buildMap {
-    for (stage in ImportedStage.entries) {
-        put("${stage.name}_START", StageMarker(stage, true))
-        put("${stage.name}_END", StageMarker(stage, false))
+private val trackingGap = IntervalKind(null)
+private val sourceMarkers = buildMap {
+    for (kind in ImportedStage.entries.map(::IntervalKind) + trackingGap) {
+        val key = kind.stage?.name ?: "BROKEN"
+        put("${key}_START", SourceMarker(kind, true))
+        put("${key}_END", SourceMarker(kind, false))
     }
 }
 
@@ -140,7 +154,11 @@ fun Event.importedLabel(): String? {
     if (type == EventType.NOTE) return null
     observation()?.let { return "${it.type.label} · ${it.value}${it.type.unit}" }
     val name = original()?.name
-    stageMarkers[name]?.let { return "${it.stage.label} ${if (it.starts) "started" else "ended"}" }
+    val marker = sourceMarkers[name]
+    if (marker != null) {
+        val label = marker.kind.stage?.label ?: "Tracking gap"
+        return "$label ${if (marker.starts) "started" else "ended"}"
+    }
     return when {
         name == "ALARM_DISMISS" -> "Alarm dismissed"
         name == "ALARM_EARLIEST" -> "Wake window opened"
@@ -150,39 +168,86 @@ fun Event.importedLabel(): String? {
     }
 }
 
-private class StageBoundary {
-    val starts = mutableSetOf<ImportedStage>()
-    val ends = mutableSetOf<ImportedStage>()
+private class SourceBoundary {
+    val starts = mutableSetOf<IntervalKind>()
+    val ends = mutableSetOf<IntervalKind>()
 
-    fun add(marker: StageMarker) {
-        if (marker.starts) starts += marker.stage else ends += marker.stage
+    fun add(marker: SourceMarker) {
+        if (marker.starts) starts += marker.kind else ends += marker.kind
+    }
+
+    fun gapsAfter(open: Int): Int {
+        val begin = trackingGap in starts
+        val finish = trackingGap in ends
+        return when {
+            begin == finish -> open
+            begin -> open + 1
+            else -> (open - 1).coerceAtLeast(0)
+        }
+    }
+
+    fun open(at: Long, previous: Opening?): Opening? {
+        // Skip competing starts and an isolated zero-length pair.
+        val kind = starts.singleOrNull() ?: return null
+        if (kind in ends && previous?.kind != kind) return null
+        val deep = previous?.takeIf {
+            kind.stage == ImportedStage.REM && it.kind.stage == ImportedStage.DEEP && it.kind !in ends
+        }
+        return Opening(kind, at, deep)
     }
 }
 
-private fun List<Event>.stageBoundaries(): Map<Long, StageBoundary> {
-    val times = sortedMapOf<Long, StageBoundary>()
+private class Opening(val kind: IntervalKind, val at: Long, private var deep: Opening?) {
+    /** Urbandroid's CSV can put REM inside Deep. Count the shared ending just once, as REM. */
+    fun close(end: Long, ends: Set<IntervalKind>, accept: (IntervalKind, Long, Long) -> Unit): Boolean {
+        val prefix = deep?.takeIf { it.kind in ends }
+        if (prefix != null) deep = null
+        if (kind !in ends) return false
+        if (end - at >= 1000) {
+            if (prefix != null && at - prefix.at >= 1000) accept(prefix.kind, prefix.at, at)
+            accept(kind, at, end)
+        }
+        return true
+    }
+}
+
+private fun List<Event>.boundaries(): Map<Long, SourceBoundary> {
+    val times = sortedMapOf<Long, SourceBoundary>()
     for (event in this) {
         if (event.type != EventType.IMPORT && event.type != EventType.WAKE) continue
-        val marker = stageMarkers[event.original()?.name] ?: continue
-        times.getOrPut(event.at, ::StageBoundary).add(marker)
+        val marker = sourceMarkers[event.original()?.name] ?: continue
+        times.getOrPut(event.at, ::SourceBoundary).add(marker)
     }
     return times
 }
 
-/** At a shared boundary close the previous stage before opening the next, in either column order. */
-fun List<Event>.importedStages(): List<StageInterval> = buildList {
-    var pending: ImportedStage? = null
-    var start = 0L
-    for ((at, boundary) in stageBoundaries()) {
+/** Close the previous interval before opening the next, in either column order. */
+private fun Map<Long, SourceBoundary>.forEachInterval(accept: (IntervalKind, Long, Long) -> Unit) {
+    var pending: Opening? = null
+    var gaps = 0
+    for ((at, boundary) in this) {
+        // An inner gap ending cannot resume tracking. Duplicate markers at one instant count once.
+        val interrupted = gaps > 0
+        gaps = boundary.gapsAfter(gaps)
+        if (interrupted && gaps > 0) continue
         val previous = pending
-        if (previous != null && previous in boundary.ends) {
-            if (at - start >= 1000) add(StageInterval(previous, start, at))
-            pending = null
-        }
-        if (boundary.starts.isNotEmpty()) {
-            // Skip competing starts and an isolated zero-length pair.
-            pending = boundary.starts.singleOrNull()?.takeIf { it == previous || it !in boundary.ends }
-            start = at
-        }
+        if (previous != null && previous.close(at, boundary.ends, accept)) pending = null
+        if (boundary.starts.isNotEmpty()) pending = boundary.open(at, previous)
+    }
+}
+
+/** Only a paired final boundary can supply seconds. A stage transition cannot end a recording. */
+internal fun List<Event>.sourceEnd(start: Long, fallback: Long, limit: Long): Long {
+    val times = filter { it.at in start until limit }.boundaries()
+    val last = times.entries.lastOrNull() ?: return fallback
+    if (last.key <= fallback || last.value.starts.isNotEmpty()) return fallback
+    var end = fallback
+    times.forEachInterval { _, _, at -> if (at == last.key) end = at }
+    return end
+}
+
+fun List<Event>.importedStages(): List<StageInterval> = buildList {
+    boundaries().forEachInterval { kind, start, end ->
+        kind.stage?.let { add(StageInterval(it, start, end)) }
     }
 }

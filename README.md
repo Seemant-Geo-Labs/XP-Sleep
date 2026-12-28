@@ -158,7 +158,11 @@ If you edit a journal entry during review, review the import again before saving
 
 Sleep as Android imports preserve available timestamps, comments, tags, motion, noise, events and supported vital signs. XP-Sleep reads both `HR-<timestamp>-<value>` and `HR:<timestamp>:<value>` in measurement columns. The same formats work for oxygen (`SPO2`) and respiratory rate (`RR`). Text in a comment stays a comment. Matched stage intervals come from the source. At a shared timestamp, the previous stage ends before the next one starts.
 
+Some files show REM starting during a Deep interval and both ending together. XP-Sleep shows Deep until REM starts, then REM until the shared end. The chart and timeline CSV count that time once. Tracking gaps interrupt the chart. The original markers stay in the event history.
+
 During a repeated clock hour, XP-Sleep uses the record ID to distinguish the two possible start times when it agrees with the recorded local time. If the ID is missing, XP-Sleep checks the end time and duration. When neither resolves the ambiguity, it uses the first occurrence. XP-Sleep uses `Hours` for the recording duration and falls back to the time interval if needed. Sleep time stays within that interval.
+
+Some exports show only the minute a recording ended. XP-Sleep uses a stop event in that minute to recover the seconds, including for short trials. It can also use the end of a paired sleep stage or tracking gap. A precise end time in the file takes priority. If a noise row ends early, the remaining intervals have no noise reading.
 
 Sleep as Android uses [LenAdjust for awake minutes](https://forum.urbandroid.org/t/is-it-possible-to-include-wake-in-the-sleep-export-zip/15679/2), including settling and pauses. XP-Sleep follows the [documented examples](https://sleepdiary.github.io/core/src/SleepAsAndroid/): `-12` deducts 12 minutes, `-1` deducts one minute and `-1.0` marks a manual record. It applies a negative whole-minute adjustment only when it fits the recording. If `Hours` and both timestamps are available, the durations must differ by less than a minute. Other values stay in the report for reference. Review the adjustment count before importing and compare a few nights with the original app. Keep the original export.
 

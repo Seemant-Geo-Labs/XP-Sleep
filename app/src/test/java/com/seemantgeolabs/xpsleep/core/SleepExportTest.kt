@@ -53,6 +53,14 @@ class SleepExportTest {
         assertEquals(listOf(1, 1), short.samples.map { it.seconds })
     }
 
+    @Test fun aLongSessionCanCrossTwoMidnightsWithoutMergingRepeatedClockLabels() {
+        val session = record("23:58,00:02,00:02,00:07", seconds = 25 * 3600)
+        assertEquals(listOf(240, 86_400, 300, 3060), session.samples.map { it.seconds })
+        assertEquals(start + DAY + 4 * MINUTE, session.samples[2].at)
+        assertEquals(25 * 3600, session.samples.sumOf { it.seconds })
+        assertEquals(listOf(1.25, 2.25, 3.25, 4.25), session.samples.map { it.importedMotion })
+    }
+
     @Test fun readingsShareAFilterOnlyWhenThereAreOtherEventsToReview() {
         val at = start + MINUTE
         val entry = record("", "PAUSE:$at", "HR:$start:60", "REM_OTHER:$at", "HR:$at:55", "HR:$at:0")

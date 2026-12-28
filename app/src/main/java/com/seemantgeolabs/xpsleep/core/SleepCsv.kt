@@ -169,14 +169,17 @@ object SleepCsv {
     /** An ID can be missing from a dated record. A noise row only carries measurements. */
     private fun noiseRow(header: List<String>, row: List<String>): List<String>? {
         if (row.first().isNotBlank()) return null
+        if (row.any { it.isNotBlank() && it.decimal() == null }) return null
         if (row.indices.all { row[it].isBlank() || header.getOrNull(it)?.matches(sampleTime) == true }) return row
-        // Some writers omit the two empty cells for LenAdjust and Geo. Require a whole row of bins.
+        // Some writers omit the empty LenAdjust and Geo cells and stop before the last motion bin.
         val prefix = 13
         if (header.getOrNull(prefix) != "lenadjust" || header.getOrNull(prefix + 1) != "geo") return null
         if (row.take(prefix).any { it.isNotBlank() }) return null
         val readings = row.drop(prefix)
-        if (readings.size != header.drop(prefix + 2).takeWhile { it.matches(sampleTime) }.size) return null
-        if (readings.any { it.isNotBlank() && it.decimal() == null }) return null
+        val bins = header.drop(prefix + 2).takeWhile { it.matches(sampleTime) }.size
+        if (readings.size > bins) return null
+        // A partial row with values only under metadata could be a damaged record.
+        if (readings.size < bins && readings.drop(2).none { it.isNotBlank() }) return null
         return listOf("", "") + row
     }
 
@@ -189,8 +192,9 @@ object SleepCsv {
             ?: ZoneId.systemDefault()
         val dates = ExportDates(zone)
         val hours = positive("hours")?.takeIf { it <= 48 }
-        val start = dates.start(field("id"), field("from"), field("to"), hours)
-        val end = dates.end(start, field("to"), hours)
+        val markers = events(header, data)
+        val start = dates.start(field("id"), field("from"), field("to"), hours, markers)
+        val end = dates.end(start, field("to"), hours, markers)
         require(end - start in 1000..MAX_NIGHT)
         val adjustment = field("lenadjust")
         val duration = ExportDuration(((end - start) / 1000).toInt(), hours, adjustment)
@@ -205,7 +209,7 @@ object SleepCsv {
             importedScheduledAt = dates.scheduled(field("sched"), end),
             importedLengthAdjustment = adjustment.decimal(), importedAdjustmentApplied = duration.adjusted,
         ).rated(positive("rating"))
-        return importedSession(night, samples(night, header, data, noise), events(night, header, data))
+        return importedSession(night, samples(night, header, data, noise), markers.filter { it.at in start..end })
     }
 
     private fun samples(night: Night, header: List<String>, data: List<String>, noise: List<String>?): List<Sample> {
@@ -223,12 +227,11 @@ object SleepCsv {
     }
 
     /** Some exports have fewer time or event cells than the header. Never scan a comment for events. */
-    private fun events(night: Night, header: List<String>, data: List<String>): List<Event> =
+    private fun events(header: List<String>, data: List<String>): List<Event> =
         data.mapIndexedNotNull { i, raw ->
             val column = header.getOrElse(i) { header.last() }
             if (!column.startsWith("event") && !column.matches(sampleTime)) return@mapIndexedNotNull null
             val event = raw.exportEvent() ?: return@mapIndexedNotNull null
-            if (event.at !in night.start..night.end) return@mapIndexedNotNull null
             val kind = when (event.name) {
                 "PAUSED", "PAUSE", "TRACKING_PAUSED" -> EventType.PAUSE
                 "RESUMED", "RESUME", "TRACKING_RESUMED" -> EventType.RESUME

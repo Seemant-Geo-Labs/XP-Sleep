@@ -17,6 +17,7 @@ internal class ExportDates(private val zone: ZoneId) {
         ).map { DateTimeFormatter.ofPattern(it, Locale.US).withResolverStyle(ResolverStyle.STRICT) }
         private val spaces = Regex("""\s+""")
         private val dateSpaces = Regex("""\.\s+(?=\d{1,4}\.|\d{4} )""")
+        private val minuteTime = Regex("""\s\d{1,2}:\d\d(?:\s+[AP]M)?$""")
     }
 
     private fun candidates(raw: String): List<Long> {
@@ -38,22 +39,37 @@ internal class ExportDates(private val zone: ZoneId) {
         return emptyList()
     }
 
-    fun start(id: String, from: String, to: String = "", hours: Double? = null): Long {
+    /** To is often truncated to a minute. Only recorded stops or interval ends can supply finer timing. */
+    private fun endCandidates(start: Long, raw: String, markers: List<Event>): List<Long> {
+        val times = candidates(raw)
+        if (markers.isEmpty() || !minuteTime.containsMatchIn(raw.trim())) return times
+        val stops = times.mapNotNull { minute ->
+            val range = maxOf(start, minute) until minute + MINUTE
+            val stop = markers.lastOrNull { it.type == EventType.STOP && it.at in range } ?: return@mapNotNull null
+            // The source may write the final stage boundary a few milliseconds after the stop.
+            markers.sourceEnd(start, stop.at, minOf(stop.at + 1000, minute + MINUTE))
+        }
+        return stops.ifEmpty { times.map { markers.sourceEnd(start, it, it + MINUTE) } }
+    }
+
+    fun start(
+        id: String, from: String, to: String = "", hours: Double? = null, markers: List<Event> = emptyList(),
+    ): Long {
         val beginnings = candidates(from)
         val precise = candidates(id).firstOrNull()
         if (precise != null && (beginnings.isEmpty() || beginnings.any { abs(precise - it) < MINUTE })) return precise
         val first = requireNotNull(beginnings.firstOrNull())
         if (beginnings.size == 1 || hours == null) return first
         // Resolve a repeated hour only when the end and duration agree to the source's minute precision.
-        val ends = candidates(to)
+        val ends = endCandidates(first, to, markers)
         val duration = (hours * HOUR).toLong()
         return beginnings.firstOrNull { start ->
             ends.any { it - start in 1000..MAX_NIGHT && abs(it - start - duration) < MINUTE }
         } ?: first
     }
 
-    fun end(start: Long, to: String, hours: Double?): Long {
-        val ends = candidates(to)
+    fun end(start: Long, to: String, hours: Double?, markers: List<Event> = emptyList()): Long {
+        val ends = endCandidates(start, to, markers)
         val duration = hours?.let { (it * HOUR).toLong() }
         if (ends.isEmpty()) return start + requireNotNull(duration)
         val valid = ends.filter { it - start in 1000..MAX_NIGHT }

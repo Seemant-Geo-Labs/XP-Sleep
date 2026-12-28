@@ -14,6 +14,48 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class HistoryImportFlowTest : TransferFixture() {
+    @Test fun aShortTrialAndItsFollowingRecordingSurviveReviewStorageAndRepeatImport() {
+        val minute = Instant.parse("2021-06-12T05:30:00Z").toEpochMilli()
+        val start = minute + 10_452
+        val change = minute + 37_729
+        val end = minute + 6 * MINUTE + 28_000
+        val gapEnd = change + MINUTE
+        val rem = end - 2 * MINUTE
+        val wall = "12. 06. 2021 5:30"
+        val header = "Id,Tz,From,To,Sched,Hours,Rating,Comment,Framerate,Snore,Noise,Cycles,DeepSleep,LenAdjust,Geo"
+        val file = File(folder, "sleep-export.csv")
+        file.writeText("$header,5:30,5:30,5:30,Event\n" +
+            "$start,UTC,$wall,$wall,,0.010,0,,10007,-1,-1,-1,-2,0,,0,1,0,TRACKING_STOPPED_BY_USER-$change\n" +
+            "$header,5:31,5:32,5:33,5:34,5:35,5:36,Event\n" +
+            "$change,UTC,$wall,12. 06. 2021 5:36,,0.100,4,,10000,-1,1.7,1,0.5,-2,,1,2,3,4,5,6," +
+            "BROKEN_START-$change,LIGHT_START-${change + 1000},LIGHT_END-$gapEnd,DEEP_START-$gapEnd," +
+            "BROKEN_END-$gapEnd,REM_START-$rem,DEEP_END-$end,TRACKING_STOPPED_BY_USER-${end - 7},REM_END-$end\n" +
+            ",".repeat(13) + "4.5,2,0\n")
+        perform { prepare(Uri.fromFile(file)) }
+        waitFor("2 new entries · 0 duplicates")
+        assertEquals(previous, store.open().history.map { it.id }.toSet())
+        perform { applyImport() }
+        val trial = requireNotNull(store.session("saa-$start"))
+        val next = requireNotNull(store.session("saa-$change"))
+        assertEquals(change, trial.night.end)
+        assertEquals(27, trial.night.sleepSec)
+        assertFalse(trial.night.eligible)
+        assertFalse(trial.night.overlaps(next.night))
+        assertEquals(end, next.night.end)
+        assertEquals(240, next.night.sleepSec)
+        assertEquals(listOf(4.5, 2.0, 0.0, null, null, null), next.samples.map { it.importedNoise })
+        assertEquals(9, next.events.size)
+        assertEquals(listOf(StageInterval(ImportedStage.DEEP, gapEnd, rem), StageInterval(ImportedStage.REM, rem, end)),
+            next.events.importedStages())
+        assertNull(SensorTimeline(next).activityAt(gapEnd - 1))
+        perform { prepare(Uri.fromFile(file)) }
+        waitFor("0 new entries · 2 duplicates")
+        ui.onNodeWithText("Import").assertIsNotEnabled()
+        ui.onNodeWithText("Cancel").performClick()
+        assertEquals(trial, store.session(trial.night.id))
+        assertEquals(next, store.session(next.night.id))
+    }
+
     @Test fun reviewAndReportExplainTheSourceAdjustmentBeforeAndAfterImport() {
         val at = morning - HOUR
         val id = "saa-$at"
