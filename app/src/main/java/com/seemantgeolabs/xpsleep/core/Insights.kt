@@ -129,11 +129,7 @@ private val Night.onsetMinute get() = latencySec?.let { (start + it * 1000L).loc
 class TrendSeries(val data: Trends, val metric: TrendMetric) {
     val values = data.calendar.map(metric::reading)
     private val available = values.filterNotNull()
-    val average = when {
-        available.isEmpty() -> null
-        metric.clock -> Trends.clockMean(available.map { it.roundToInt() })?.toDouble()
-        else -> available.average()
-    }
+    val average = metric.meanOf(available, 1)?.value
     val latest = values.indexOfLast { it != null }.coerceAtLeast(0)
     private val center = average ?: available.firstOrNull() ?: 0.0
     private fun position(value: Double) =
@@ -147,6 +143,23 @@ class TrendSeries(val data: Trends, val metric: TrendMetric) {
     val reference = if (metric == TrendMetric.SLEEP) data.goal.toDouble() else average
 
     fun scale(value: Double) = ((position(value) - lower) / (upper - lower)).coerceIn(0.0, 1.0).toFloat()
+
+    /** Leave a break where the vertical clock axis wraps. */
+    internal fun connected(left: Double, right: Double) = !metric.clock || abs(position(left) - position(right)) < 720
+}
+
+/** A trailing calendar window never reaches outside the selected dates or fills a missing day. */
+internal class MovingAverage(series: TrendSeries, val days: Int) {
+    init {
+        require((days == 7 || days == 30) && days <= series.values.size)
+    }
+
+    val minimum = (days + 1) / 2
+    val points = series.values.mapIndexed { index, value ->
+        val start = index + 1 - days
+        if (value == null || start < 0) null
+        else series.metric.meanOf(series.values.subList(start, index + 1).filterNotNull(), minimum)
+    }
 }
 
 /** Consecutive recorded days meeting the sleep goal, within the selected period. */

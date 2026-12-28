@@ -212,7 +212,8 @@ private fun Metrics(n: Night, samples: List<Sample>) {
 @Composable
 fun TrendsScreen(vm: SleepModel, history: List<Night>) {
     val prefs = LocalPrefs.current
-    var days by rememberSaveable { mutableIntStateOf(7) }
+    val showAverages = LocalSearchTarget.current == "Moving averages"
+    var days by rememberSaveable { mutableIntStateOf(if (showAverages) 90 else 7) }
     var endDay by rememberSaveable { mutableStateOf<Long?>(null) }
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     val sleepDay = prefs.reports.sleepDay
@@ -275,6 +276,9 @@ private fun TrendOverview(vm: SleepModel, data: Trends, index: JournalDays, chan
     }
     if (data.logged.isEmpty()) {
         Section("No results for this period") { TagFilter(index.tags, data.tag, change) }
+        if (LocalSearchTarget.current == "Moving averages") {
+            Hint("Choose a period with readings on at least 4 of 7 days or 15 of 30 days to see a moving average.")
+        }
         Hint(if (data.tag != null) "Try another tag, clear the filter or change the date range."
             else "Trends need at least one minute of tracking and readings for half the session. You can also add sleep by hand or import your history.")
         Gap()

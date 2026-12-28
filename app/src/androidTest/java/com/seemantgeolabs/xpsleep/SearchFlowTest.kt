@@ -22,6 +22,21 @@ class SearchFlowTest : TrackingFixture() {
         ui.onNodeWithText("Search XP-Sleep").performTextReplacement(text)
     }
 
+    @Test fun movingAverageSearchOpensTheWeekLineInAThreeMonthView() {
+        val end = LocalDate.now().minusDays(49).at(451)
+        store.save(Session(Night(end - 7 * HOUR, end)))
+        open()
+        search("rolling mean")
+        waitFor("Moving averages")
+        ui.onNodeWithText("Moving averages").performClick()
+        waitFor("7-day average")
+        ui.onNodeWithText("7-day average").assertIsSelected()
+        ui.onNodeWithText("90 days").assertIsSelected()
+        ui.onNodeWithText("30-day average").assertExists()
+        back()
+        waitFor("rolling mean")
+    }
+
     @Test fun searchRevealsTheSettingAndOpensCollapsedOptionsWithoutChangingAnything() {
         val before = store.state.value.prefs
         open()

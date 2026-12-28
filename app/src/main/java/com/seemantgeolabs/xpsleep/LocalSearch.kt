@@ -60,6 +60,7 @@ internal val topics = listOf(
     Topic(Page.EDIT, "Add sleep", "manual forgot missed night usage access", null),
     Topic(Page.JOURNAL, "Journal", "records nap notes dreams tags starred clips filters overlaps history", null),
     Topic(Page.TRENDS, "Trends", "charts graphs patterns debt compare comparison paired readings balance timing sleep windows diary export pdf print", null),
+    Topic(Page.TRENDS, "Moving averages", "rolling trailing mean average chart 7 30 days"),
     Topic(Page.TRENDS, "Tags and sleep", "compare tagged nights habits averages with without"),
     Topic(Page.TRENDS, "Tag counts", "quantity frequency amounts caffeine cups count habits"),
     Topic(Page.TRENDS, "Morning rating patterns", "bedtime sleep duration length wake time stars scatter plot regression rested workdays free days"),

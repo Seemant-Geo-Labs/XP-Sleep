@@ -47,6 +47,7 @@ class LocalSearchTest {
         assertEquals("Tag counts", search("caffeine quantity").settings.single().target)
         assertEquals("Morning rating patterns", search("bedtime regression").settings.single().target)
         assertEquals(Page.TRENDS, search("paired charts").settings.single().page)
+        assertEquals("Moving averages", search("rolling average").settings.single().target)
         assertEquals("Flip to pause", search("timed pause").settings.single().target)
         assertEquals("Backup alarm", search("backup alarm").settings.first().title)
         assertEquals("Smart wake-up", search("wake-up smart").settings.single().title)

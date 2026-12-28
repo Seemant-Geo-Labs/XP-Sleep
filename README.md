@@ -96,6 +96,8 @@ XP-Sleep keeps sparse readings on the chart. For activity estimates it requires 
 
 Choose **Compare trends** to line up two charts by date, such as bedtime and morning rating. Each chart shows all available readings on its own scale. Tap either chart or use the slider to inspect a day. The arrows jump between dates with both readings. **Same-day averages** uses only those dates and needs at least two.
 
+For a smoother view, choose **14 days** or longer and tap **7-day average**. **90 days** and **Year** also offer a **30-day average**. The bold line uses the dates in your current filter. Each point needs a complete calendar window, a reading on that date and at least 4 of 7 or 15 of 30 days with readings. Gaps remain visible. Each chart counts its own readings. Clock averages account for midnight and disappear when times vary too widely.
+
 **Morning rating patterns** plots how rested you felt against bedtime, sleep length or wake time. Choose all days, workdays or free days. Tap a dot or step through the dates to open a report. Each dot uses the longest main sleep on one matching sleep day. Zero stars counts; unanswered ratings stay out. Clock times use the recorded zone and wrap across midnight.
 
 The line shows the average change in stars per hour from a least-squares fit. It needs seven rated nights, an hour of spread and at least 30 minutes of spread after removing both extremes. For clock times, the observations must fit within less than 12 hours. XP-Sleep hides the line if removing one night can erase or reverse its direction. A pattern describes your recorded nights. It cannot predict the best bedtime for you.

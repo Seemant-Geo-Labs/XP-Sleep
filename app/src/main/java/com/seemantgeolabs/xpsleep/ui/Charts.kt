@@ -181,14 +181,13 @@ fun TrendChart(trends: Trends, filter: @Composable () -> Unit, open: (String) ->
         filter()
     }
     val i = focus.coerceIn(trends.calendar.indices)
-    ChartCanvas(series, i, palette.primary, pair != null) { focus = it }
-    ChartLabels(series)
+    val averageDays = AveragePicker(trends.days)
+    ChartCanvas(series, i, palette.primary, pair != null, averageDays) { focus = it }
     if (choices.size > 1) {
         ComparisonMenu("Compare trends", choices - metric, pair?.second?.metric, TrendMetric::label) { other = it }
     }
     if (pair != null) {
-        ChartCanvas(pair.second, i, palette.secondary, true) { focus = it }
-        ChartLabels(pair.second)
+        ChartCanvas(pair.second, i, palette.secondary, true, averageDays) { focus = it }
     }
     SelectedDay(series, pair, i) { focus = it }
     DayLinks(trends.calendar[i], open)
@@ -248,20 +247,23 @@ internal fun MetricPicker(
 }
 
 @Composable
-private fun ChartCanvas(series: TrendSeries, focus: Int, color: Color, compact: Boolean, select: (Int) -> Unit) {
+private fun ChartCanvas(series: TrendSeries, focus: Int, color: Color, compact: Boolean, averageDays: Int, select: (Int) -> Unit) {
     val days = series.data.calendar
     val active = palette.tertiary
     val muted = palette.outlineVariant
     val goal = if (color == palette.secondary) palette.outline else palette.secondary
+    val background = palette.surface
+    val line = remember(series, averageDays) { if (averageDays == 0) null else MovingAverage(series, averageDays) }
     val summary = "${series.metric.label} over ${days.size} days. Use the slider to explore dates."
     Canvas(Modifier.fillMaxWidth().height(if (compact) 104.dp else 170.dp).semantics { contentDescription = summary }
         .pointerInput(series) { detectTapGestures { p -> select((p.x / size.width * days.size).toInt().coerceIn(days.indices)) } }) {
-        drawValues(series, focus, color, active, muted)
+        drawValues(series, focus, if (line == null) color else color.copy(alpha = 0.7f), active, muted)
         series.reference?.let {
             val y = size.height * (1 - series.scale(it))
             drawLine(goal, Offset(0f, y), Offset(size.width, y), 1.3.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())))
         }
+        if (line != null) drawAverage(series, line, color, background)
         val value = series.values[focus]
         if (series.metric != TrendMetric.SLEEP || value == null) {
             val x = size.width * (focus + 0.5f) / days.size
@@ -269,6 +271,8 @@ private fun ChartCanvas(series: TrendSeries, focus: Int, color: Color, compact: 
             if (value != null) drawCircle(active, 5.dp.toPx(), Offset(x, size.height * (1 - series.scale(value))))
         }
     }
+    ChartLabels(series)
+    if (line != null) AverageReading(series, line, focus)
 }
 
 private fun DrawScope.drawValues(series: TrendSeries, focus: Int, color: Color, active: Color, muted: Color) {
@@ -277,7 +281,7 @@ private fun DrawScope.drawValues(series: TrendSeries, focus: Int, color: Color, 
     val w = (step * 0.68f).coerceAtMost(32.dp.toPx())
     val radius = min(w / 2, 6.dp.toPx())
     val path = Path()
-    var prior = false
+    var prior: Double? = null
     for ((i, value) in series.values.withIndex()) {
         val x = (i + 0.5f) * step
         val h = if (value == null) 0f else size.height * series.scale(value)
@@ -285,11 +289,11 @@ private fun DrawScope.drawValues(series: TrendSeries, focus: Int, color: Color, 
         if (bars || value == null) {
             val height = h.coerceAtLeast(3.dp.toPx())
             drawRoundRect(c, Offset(x - w / 2, size.height - height), Size(w, height), CornerRadius(radius, radius))
-            prior = false
+            prior = null
         } else {
             val y = size.height - h
-            if (prior) path.lineTo(x, y) else path.moveTo(x, y)
-            prior = true
+            if (prior != null && series.connected(prior, value)) path.lineTo(x, y) else path.moveTo(x, y)
+            prior = value
             drawCircle(c, min(3.dp.toPx(), max(1.dp.toPx(), step * 0.2f)), Offset(x, y))
         }
     }

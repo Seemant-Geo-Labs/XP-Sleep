@@ -36,6 +36,72 @@ class TrendComparisonFlowTest : TrackingFixture() {
         ui.onNode(hasText(name) and hasClickAction() and hasAnyAncestor(isPopup())).performScrollTo().performClick()
     }
 
+    @Test fun rollingLinesTrackTheCursorAndKeepTheOriginalReportAndDailyPair() {
+        repeat(7) { day -> night(day.toLong(), 400 + day * 10, if (day < 4) 60 + 2 * day else null, null) }
+        val before = store.open().history
+        period()
+        ui.onNodeWithText("7-day average").assertDoesNotExist()
+        tap("14 days")
+        tap("7-day average")
+        waitFor("7-day average · 7 days")
+        waitFor("7 h 10 min")
+        tap("Compare trends")
+        tap("Add heart rate")
+        waitFor("7-day average · 4 days")
+        waitFor("63 bpm")
+        waitFor("60 bpm")
+        waitFor("6 h 40 min")
+        ui.activityRule.scenario.recreate()
+        waitFor("7-day average · 7 days")
+        press("Earlier day with both readings")
+        waitFor("7-day average · 6 days")
+        waitFor("7-day average: Needs 4 days with readings.")
+        waitFor("62 bpm")
+        tap("Open sleep report")
+        waitFor("Sleep report")
+        waitFor(end.minusDays(1).format(stamp("EEEE, MMMM d")))
+        back()
+        waitFor("7-day average · 6 days")
+        tap("Daily only")
+        ui.onNodeWithText("7-day average · 6 days").assertDoesNotExist()
+        waitFor("62 bpm")
+        assertEquals(before, store.open().history)
+    }
+
+    @Test fun rollingLinesExplainIncompleteWindowsMissingDaysAndWidelyScatteredClocks() {
+        repeat(4) { i ->
+            val wake = end.minusDays(i.toLong()).at(if (i < 2) 400 else 800)
+            store.save(Session(Night(wake - 7 * HOUR, wake)))
+        }
+        period()
+        tap("90 days")
+        tap("30-day average")
+        waitFor("30-day average: Needs 15 days with readings.")
+        tap("7-day average")
+        choose("Change measure", "Wake time")
+        waitFor("7-day average: Needs 4 days with similar clock times.")
+        ui.onNodeWithContentDescription("Sleep day").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(5f) }
+        waitFor("7-day average: No reading on this day.")
+        tap("30 days")
+        ui.onNodeWithText("30-day average").assertDoesNotExist()
+        tap("7 days")
+        ui.onNodeWithText("Daily only").assertDoesNotExist()
+    }
+
+    @Test fun aWindowCannotUseReadingsOutsideTheVisibleDateRange() {
+        night(13, 480, 70, null)
+        night(5, 430, 60, null)
+        night(0, 430, 60, null)
+        period()
+        tap("14 days")
+        tap("7-day average")
+        ui.onNodeWithContentDescription("Sleep day").performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+        waitFor("7-day average: Select a later day for a full 7-day window.")
+        waitFor(date(13))
+    }
+
     @Test fun sharedCursorSurvivesRecreationAndMovesBetweenPairedDaysAndReports() {
         night(6, 410, 58, 0.0)
         night(4, 500, null, 5.0)
