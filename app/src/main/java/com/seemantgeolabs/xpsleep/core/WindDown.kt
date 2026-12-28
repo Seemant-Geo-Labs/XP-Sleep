@@ -59,7 +59,11 @@ data class WindDown(
         return updated
     }
 
-    fun remove(name: String) = copy(saved = saved - name)
+    fun remove(name: String, expected: Map<String, Int>): WindDown {
+        val current = saved[name] ?: return this
+        require(current == expected) { "This mix changed. Check the saved sounds before removing it." }
+        return copy(saved = saved - name)
+    }
 
     companion object {
         const val MAX_MIXES = 12

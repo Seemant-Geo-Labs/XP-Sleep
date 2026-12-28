@@ -22,6 +22,14 @@ class JournalTagsTest {
         assertEquals(emptyList<JournalTag>(), journalTags(emptyList(), emptyList()))
     }
 
+    @Test fun editingFavoritesCannotUndoARenameWhileTheEditorIsOpen() {
+        val prefs = Preferences(favoriteTags = listOf("Walk", "Reading"))
+        val changed = prefs.withFavorites(prefs.favoriteTags, "Hike, #Tea, Tea")
+        assertEquals(prefs.copy(favoriteTags = listOf("Hike", "Tea")), changed)
+        assertThrows(IllegalArgumentException::class.java) { changed.withFavorites(prefs.favoriteTags, "Walk") }
+        assertEquals(emptyList<String>(), changed.withFavorites(changed.favoriteTags, "").favoriteTags)
+    }
+
     @Test fun removalOrMergingTouchesOnlyTheNamedTagsInTheOriginalOrder() {
         val original = listOf("Dawn", "Hike", "Field", "HIKE", "Walk", "walk", "FIELD", "Trail", "Hikes")
         val renamed = TagChange("hike", "Long walk")

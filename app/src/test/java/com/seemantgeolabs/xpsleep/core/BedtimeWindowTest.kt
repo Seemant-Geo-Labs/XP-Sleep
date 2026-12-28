@@ -57,6 +57,18 @@ class BedtimeWindowTest {
         assertEquals(0, json.decodeFromString<Preferences>("{}").screenOffMin)
     }
 
+    @Test fun confirmationAndPermissionResultsAreBoundToTheReviewedStartConditions() {
+        val reviewed = pending.copy(autoTrack = false)
+        val plan = reviewed.bedtimeStart()
+        assertEquals(plan, json.decodeFromString<BedtimeStart>(json.encodeToString(plan)))
+        assertEquals(pending, reviewed.enableAutoStart(plan))
+        assertEquals(pending.copy(goalMin = 435), reviewed.copy(goalMin = 435).enableAutoStart(plan))
+        for (changed in listOf(reviewed.copy(bedtime = 1350), reviewed.copy(screenOffMin = 1),
+            reviewed.copy(schedule = BedSchedule(96)), reviewed.copy(chargeOnly = false), reviewed.copy(timerOnly = true))) {
+            assertThrows(IllegalArgumentException::class.java) { changed.enableAutoStart(plan) }
+        }
+    }
+
     @Test fun unsupportedDelaysAreRejectedAtTheBackupBoundary() {
         for (minutes in listOf(-1, 2, 61, Int.MAX_VALUE)) {
             assertThrows(IllegalArgumentException::class.java) { pending.copy(screenOffMin = minutes).checked() }

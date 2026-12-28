@@ -4,7 +4,6 @@ import android.app.NotificationManager
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
@@ -113,10 +112,10 @@ private fun CheckNotifications() {
 @Composable
 internal fun WakeCheckAction(vm: SleepModel, alarm: Alarm, at: Long) {
     val deadline = requireNotNull(alarm.fixed)
-    var cancel by rememberSaveable(alarm.id, deadline) { mutableStateOf(false) }
     if (alarm.canConfirm(at)) {
         TextButton({ vm.work(job = { vm.clock.confirm(alarm.id, deadline) }) }) { Text("I’m up") }
     } else if (deadline > at) {
+        var cancel by rememberReview(alarm)
         TextButton({ cancel = true }) { Text("Cancel") }
         if (cancel) Confirm("Cancel wake-up check?", "Remove the follow-up alarm for ${wakeTime(deadline)}?",
             "Cancel check", { cancel = false }, true, "Keep check") {

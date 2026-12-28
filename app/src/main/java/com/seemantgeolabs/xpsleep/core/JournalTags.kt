@@ -3,6 +3,11 @@ package com.seemantgeolabs.xpsleep.core
 /** One count per entry, including naps and entries the owner left out of Trends. */
 internal data class JournalTag(val name: String, val entries: Int, val favorite: Boolean)
 
+internal fun Preferences.withFavorites(expected: List<String>, input: String): Preferences {
+    require(favoriteTags == expected) { "Your favorite tags changed. Review them and try again." }
+    return copy(favoriteTags = parseTags(input))
+}
+
 internal fun journalTags(favorites: List<String>, history: List<Night>): List<JournalTag> {
     val tags = linkedMapOf<String, JournalTag>()
     for (name in favorites) tags.putIfAbsent(name.lowercase(), JournalTag(name, 0, true))

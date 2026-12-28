@@ -129,12 +129,12 @@ private fun ScheduleLabel(alarm: Alarm, next: Long?) {
 private fun AlarmSwitch(vm: SleepModel, a: Alarm, at: Long) {
     if (a.kind == AlarmKind.GOAL) {
         val deadline = requireNotNull(a.fixed)
-        var reviewed by rememberSaveable(a.id, deadline) { mutableStateOf<Long?>(null) }
-        TextButton({ reviewed = deadline }) { Text("Cancel") }
-        if (reviewed == deadline) Confirm("Cancel sleep goal alarm?",
+        var cancel by rememberReview(a)
+        TextButton({ cancel = true }) { Text("Cancel") }
+        if (cancel) Confirm("Cancel sleep goal alarm?",
             "Remove the alarm for ${wakeTime(deadline)}. Tracking and other alarms will continue.", "Cancel alarm",
-            { reviewed = null }, true, "Keep alarm") {
-            reviewed = null
+            { cancel = false }, true, "Keep alarm") {
+            cancel = false
             vm.deleteAlarm(a)
         }
         return

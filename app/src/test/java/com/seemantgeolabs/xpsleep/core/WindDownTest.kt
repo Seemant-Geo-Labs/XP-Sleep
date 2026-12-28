@@ -18,16 +18,27 @@ class WindDownTest {
         val prefs = Preferences(windDown = first)
         assertEquals(prefs, json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked())
         assertEquals(WindDown(), json.decodeFromString<Preferences>("{}").windDown)
-        assertEquals(WindDown(fadeOnRest = true), first.remove("Cabin"))
-        assertEquals(first, first.remove("Unused"))
+        assertEquals(WindDown(fadeOnRest = true), first.remove("Cabin", mix))
+        assertEquals(first, first.remove("Unused", mix))
         assertThrows(IllegalArgumentException::class.java) { first.save(" cabin ", mix) }
         assertEquals(setOf("Rainy cabin", "Night beach", "Soft air", "Distant bells"), soundPresets.keys)
         assertEquals(SoundLayer.entries.size, SOUNDS.size)
         assertTrue(SOUNDS.values.all { it.isNotBlank() })
+        for (layer in SoundLayer.entries) assertEquals(SOUNDS.getValue(layer.key), layer.label)
         for ((name, preset) in soundPresets) {
             preset.checkedMix()
             assertThrows(IllegalArgumentException::class.java) { first.save(name.uppercase(), mix) }
         }
+    }
+
+    @Test fun removingAMixChecksTheReviewedLevelsAndKeepsOtherChanges() {
+        val first = WindDown().save("Cabin", mix)
+        val changed = mix + ("rain" to 46)
+        val second = first.remove("Cabin", mix).save("Cabin", changed)
+        invalid { second.remove("Cabin", mix) }
+        val edited = second.copy(volume = 75).save("Dawn", mix)
+        assertEquals(WindDown(volume = 75).save("Dawn", mix), edited.remove("Cabin", changed))
+        assertEquals(changed, edited.saved["Cabin"])
     }
 
     @Test fun rejectInvalidOrAmbiguousSavedNamesAndLevelsOnImport() {
@@ -48,6 +59,7 @@ class WindDownTest {
     @Test fun timedAndUnboundedPlaybackFollowElapsedTimeAndFadeForThirtySeconds() {
         val unlimited = PlaybackTimer.start(5000, 0, false)
         assertEquals(0L, unlimited.end)
+        assertFalse(unlimited.fadeOnRest)
         assertEquals(1f, unlimited.volume(20 * DAY), 0f)
         assertNull(unlimited.fade(5 * MINUTE + 5000, end, quiet))
         val long = PlaybackTimer.start(5000, 720, true)

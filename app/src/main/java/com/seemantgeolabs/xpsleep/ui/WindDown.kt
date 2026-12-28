@@ -172,30 +172,32 @@ private fun Mixer(selected: Map<String, Int>, adjust: (Map<String, Int>) -> Unit
     Hint("The 4 Hz pair plays 180 and 184 Hz. The 2 Hz pair plays 210 and 212 Hz. Use stereo headphones to hear the effect. Disconnect them for sonar.")
 }
 
+private val levelsSaver = draftSaver<Map<String, Int>?>()
+
 @Composable
 private fun SavedMixes(vm: SleepModel, settings: WindDown, selected: Map<String, Int>, apply: (Map<String, Int>) -> Unit) {
-    var creating by rememberSaveable { mutableStateOf(false) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var creating by rememberSaveable(stateSaver = levelsSaver) { mutableStateOf<Map<String, Int>?>(null) }
     val full = settings.saved.size >= WindDown.MAX_MIXES
     Section("Saved mixes") {
-        TextButton({ creating = true }, enabled = !full && selected.isNotEmpty()) { Text("Save mix") }
+        TextButton({ creating = selected }, enabled = !full && selected.isNotEmpty()) { Text("Save mix") }
     }
     if (settings.saved.isEmpty()) Hint("Adjust the mixer, then save your favorite combinations here.")
     if (full) Hint("Remove a saved mix to make room for another.")
-    for ((name, levels) in settings.saved) {
+    for ((name, levels) in settings.saved) key(name) {
+        var deleting by rememberReview(name to levels)
         val sounds = levels.keys.joinToString(" · ") { SOUNDS.getValue(it) }
         ListRow(if (selected == levels) Icons.Rounded.CheckCircle else Icons.Rounded.GraphicEq, name, sounds,
-            tail = { PaddedIcon(Icons.Rounded.DeleteOutline, "Remove $name") { deleting = name } }) { apply(levels) }
+            tail = { PaddedIcon(Icons.Rounded.DeleteOutline, "Remove $name") { deleting = true } }) { apply(levels) }
+        if (deleting) Confirm("Remove “$name”?", "This removes the saved mix. Your current sound levels stay the same.",
+            "Remove", { deleting = false }, true) {
+            vm.settings { it.copy(windDown = it.windDown.remove(name, levels)) }
+            deleting = false
+        }
     }
-    if (creating) NameMix(settings, { creating = false }) { name ->
-        vm.settings { it.copy(windDown = it.windDown.save(name, selected)) }
-        creating = false
-    }
-    deleting?.let { name ->
-        Confirm("Remove “$name”?", "This removes the saved mix. Your current sound levels stay the same.",
-            "Remove", { deleting = null }, true) {
-            vm.settings { it.copy(windDown = it.windDown.remove(name)) }
-            deleting = null
+    creating?.let { levels ->
+        NameMix(settings, { creating = null }) { name ->
+            vm.settings { it.copy(windDown = it.windDown.save(name, levels)) }
+            creating = null
         }
     }
 }

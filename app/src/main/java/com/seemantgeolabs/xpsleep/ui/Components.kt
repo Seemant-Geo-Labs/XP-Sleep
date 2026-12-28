@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,24 @@ internal inline fun <reified T> draftSaver() = Saver<T, String>(
     save = { json.encodeToString(it) },
     restore = { json.decodeFromString<T>(it) },
 )
+
+/** Restore a draft and the value it belongs to together, even when the editor is initially closed. */
+@Composable
+internal inline fun <reified T, reified D> rememberReview(item: T, closed: D): MutableState<D> {
+    val saver = remember(item) {
+        Saver<MutableState<D>, String>(
+            save = { if (it.value == closed) null else json.encodeToString(item to it.value) },
+            restore = {
+                val (reviewed, draft) = json.decodeFromString<Pair<T, D>>(it)
+                if (reviewed == item) mutableStateOf(draft) else null
+            },
+        )
+    }
+    return rememberSaveable(item, saver = saver) { mutableStateOf(closed) }
+}
+
+@Composable
+internal inline fun <reified T> rememberReview(item: T) = rememberReview(item, false)
 
 @Composable
 fun Body(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

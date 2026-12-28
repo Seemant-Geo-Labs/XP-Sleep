@@ -7,7 +7,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +19,7 @@ import com.seemantgeolabs.xpsleep.Page
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.data.Library
+import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -41,12 +41,13 @@ fun PersonalGoalScreen(vm: SleepModel, data: Library) {
     val goal = data.prefs.personalGoal
     val sleepDay = data.prefs.reports.sleepDay
     val today = sleepDay.dateAt(tick(MINUTE))
-    var edit by rememberSaveable { mutableStateOf(false) }
-    var clear by rememberSaveable { mutableStateOf(false) }
-    BackHandler(edit) { edit = false }
-    if (goal == null || edit) {
-        GoalEditor(data.prefs, today, { edit = false }) { draft ->
-            vm.work("Saving challenge", { vm.store.configure { it.copy(personalGoal = draft) } }) { edit = false }
+    var draft by rememberReview<SleepGoal?, GoalDraft?>(goal, null)
+    var clear by rememberReview(goal)
+    BackHandler(goal != null && draft != null) { draft = null }
+    if (goal == null || draft != null) {
+        val input = draft ?: data.prefs.goalDraft(today)
+        GoalEditor(input, goal != null, { draft = it }) { updated ->
+            vm.work("Saving challenge", { vm.store.configure { it.withChallenge(goal, updated) } }) { draft = null }
         }
         return
     }
@@ -72,61 +73,70 @@ fun PersonalGoalScreen(vm: SleepModel, data: Library) {
         Gap()
         DayList(progress)
         Gap()
-        Secondary("Edit challenge", Icons.Rounded.Edit) { edit = true }
+        Secondary("Edit challenge", Icons.Rounded.Edit) { draft = data.prefs.goalDraft(today) }
         if (today >= goal.from) RestartChallenge(vm, goal, today)
         TextButton({ clear = true }) { Text("Remove challenge", color = palette.error) }
     }
     if (clear) Confirm("Remove this challenge?", "You’ll keep all journal entries, alarms and bedtime settings.",
         "Remove", { clear = false }, true) {
         clear = false
-        vm.work("Removing challenge", { vm.store.configure { it.copy(personalGoal = null) } }, done = vm::back)
+        vm.work("Removing challenge", { vm.store.configure { it.withChallenge(goal, null) } }, done = vm::back)
     }
 }
 
 @Composable
 private fun RestartChallenge(vm: SleepModel, goal: SleepGoal, today: LocalDate) {
-    var confirm by rememberSaveable { mutableStateOf(false) }
+    var confirm by rememberReview(goal to today.toEpochDay())
     TextButton({ confirm = true }) { Text("Restart challenge") }
     if (!confirm) return
     val next = goal.restart(today)
     Confirm("Restart tomorrow?", "The same target will run ${dateRange(next)}. Your journal and schedule stay the same.",
         "Restart", { confirm = false }) {
         confirm = false
-        vm.settings { it.copy(personalGoal = next) }
+        vm.settings { it.withChallenge(goal, next) }
     }
 }
 
+@Serializable
+private data class GoalDraft(
+    val metric: GoalMetric, val sleep: Int, val bed: Int, val start: Long, val days: Int, val reason: String,
+) {
+    val goal get() = SleepGoal(metric, if (metric == GoalMetric.DURATION) sleep else bed, start, days, reason.trim())
+}
+
+private fun Preferences.goalDraft(today: LocalDate) = GoalDraft(
+    personalGoal?.metric ?: GoalMetric.DURATION,
+    personalGoal?.takeIf { it.metric == GoalMetric.DURATION }?.target ?: goalMin,
+    personalGoal?.takeIf { it.metric == GoalMetric.BEDTIME }?.target ?: bedtime,
+    personalGoal?.firstDay ?: today.plusDays(1).toEpochDay(), personalGoal?.days ?: 14, personalGoal?.reason.orEmpty(),
+)
+
 @Composable
-private fun GoalEditor(p: Preferences, today: LocalDate, cancel: () -> Unit, save: (SleepGoal) -> Unit) {
-    val initial = p.personalGoal
-    var metric by rememberSaveable { mutableStateOf(initial?.metric ?: GoalMetric.DURATION) }
-    var sleep by rememberSaveable { mutableIntStateOf(initial?.takeIf { it.metric == GoalMetric.DURATION }?.target ?: p.goalMin) }
-    var bed by rememberSaveable { mutableIntStateOf(initial?.takeIf { it.metric == GoalMetric.BEDTIME }?.target ?: p.bedtime) }
-    var start by rememberSaveable { mutableLongStateOf(initial?.firstDay ?: today.plusDays(1).toEpochDay()) }
-    var days by rememberSaveable { mutableIntStateOf(initial?.days ?: 14) }
-    var reason by rememberSaveable { mutableStateOf(initial?.reason.orEmpty()) }
-    val selected = if (metric == GoalMetric.DURATION) sleep else bed
-    val goal = SleepGoal(metric, selected, start, days, reason.trim())
+private fun GoalEditor(input: GoalDraft, editing: Boolean, update: (GoalDraft?) -> Unit, save: (SleepGoal) -> Unit) {
+    val goal = input.goal
     val context = LocalContext.current
     Body {
         Hint("Choose one habit to follow in your journal. Your alarms, reminders and nightly goal stay the same.")
         Section("Your target")
-        Choices(GoalMetric.entries, metric, { if (it == GoalMetric.DURATION) "Sleep duration" else "Bedtime" }) { metric = it }
-        if (metric == GoalMetric.DURATION) SliderRow("Daily sleep", sleep, 60..960, 15, minutesText(sleep), ::minutesText) { sleep = it }
-        else TimeRow("Target bedtime", bed, Icons.Rounded.Bedtime) { bed = it }
+        Choices(GoalMetric.entries, input.metric, { if (it == GoalMetric.DURATION) "Sleep duration" else "Bedtime" }) {
+            update(input.copy(metric = it))
+        }
+        if (input.metric == GoalMetric.DURATION) {
+            SliderRow("Daily sleep", input.sleep, 60..960, 15, minutesText(input.sleep), ::minutesText) { update(input.copy(sleep = it)) }
+        } else TimeRow("Target bedtime", input.bed, Icons.Rounded.Bedtime) { update(input.copy(bed = it)) }
         Section("How long?")
-        Choices(listOf(7, 14, 30), days, { "$it days" }) { days = it }
+        Choices(listOf(7, 14, 30), input.days, { "$it days" }) { update(input.copy(days = it)) }
         ListRow(Icons.Rounded.DateRange, "First sleep day", dateRange(goal)) {
-            context.pickDate(goal.from) { start = it.toEpochDay().coerceIn(0L, 47_500L) }
+            context.pickDate(goal.from) { update(input.copy(start = it.toEpochDay().coerceIn(calendarDays))) }
         }
         Gap()
-        OutlinedTextField(reason, { reason = it.limitedTo(140) }, Modifier.fillMaxWidth(),
+        OutlinedTextField(input.reason, { update(input.copy(reason = it.limitedTo(140))) }, Modifier.fillMaxWidth(),
             label = { Text("Why this matters to me (optional)") }, maxLines = 3)
         Gap(18)
         GoalRules(goal)
         Gap(18)
-        Primary(if (initial == null) "Start challenge" else "Save changes", Icons.Rounded.Flag) { save(goal) }
-        if (initial != null) TextButton(cancel) { Text("Cancel") }
+        Primary(if (editing) "Save changes" else "Start challenge", Icons.Rounded.Flag) { save(goal) }
+        if (editing) TextButton({ update(null) }) { Text("Cancel") }
     }
 }
 

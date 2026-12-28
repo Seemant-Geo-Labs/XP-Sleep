@@ -18,6 +18,19 @@ class SleepGoalTest {
     private fun result(history: List<Night>, today: Int = 7, goal: SleepGoal = duration) =
         GoalProgress(goal, history, day.plusDays(today.toLong()))
 
+    @Test fun challengeChangesRequireTheReviewedTargetAndPreserveUnrelatedEdits() {
+        val empty = Preferences(bedtime = 1234)
+        val initial = empty.withChallenge(null, duration)
+        val edited = initial.withChallenge(duration, bedtime)
+        assertEquals(empty.copy(personalGoal = bedtime), edited)
+        assertEquals(empty, edited.withChallenge(bedtime, null))
+        invalid { initial.withChallenge(null, bedtime) }
+        invalid { edited.withChallenge(duration, null) }
+        invalid { edited.withChallenge(duration, duration.restart(day)) }
+        invalid { empty.withChallenge(duration, bedtime) }
+        assertEquals(bedtime, edited.personalGoal)
+    }
+
     @Test fun goalIsSeparateFromScheduleAndSurvivesTheBackupFormat() {
         val prefs = Preferences(goalMin = 420, bedtime = 1380, personalGoal = duration)
         val restored = json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked()

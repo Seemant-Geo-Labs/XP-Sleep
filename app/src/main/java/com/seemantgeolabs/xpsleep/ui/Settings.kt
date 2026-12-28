@@ -64,8 +64,9 @@ fun SettingsScreen(vm: SleepModel) {
 @Composable
 fun GoalsScreen(vm: SleepModel) {
     val prefs = LocalPrefs.current
-    var auto by rememberSaveable { mutableStateOf(false) }
-    var editingTags by rememberSaveable { mutableStateOf(false) }
+    val plan = prefs.bedtimeStart()
+    var auto by rememberReview(prefs.autoTrack to plan)
+    var tagDraft by rememberReview<List<String>, String?>(prefs.favoriteTags, null)
     Body {
         SliderRow("Nightly goal", prefs.goalMin, 60..960, 15, minutesText(prefs.goalMin), ::minutesText) { value ->
             vm.settings { it.copy(goalMin = value) }
@@ -88,19 +89,23 @@ fun GoalsScreen(vm: SleepModel) {
         Gap()
         if (!prefs.timerOnly) SettlingTime(vm, prefs.delayMin)
         OvernightOptions(vm, prefs)
-        ListRow(Icons.Rounded.Sell, "Favorite tags", prefs.favoriteTags.joinToString(", ")) { editingTags = true }
+        val favorites = prefs.favoriteTags.joinToString(", ")
+        ListRow(Icons.Rounded.Sell, "Favorite tags", favorites) { tagDraft = favorites }
         AutomaticTags(vm, prefs.autoTags)
     }
-    if (editingTags) {
-        var input by rememberSaveable { mutableStateOf(prefs.favoriteTags.joinToString(", ")) }
-        AlertDialog(onDismissRequest = { editingTags = false }, title = { Text("Favorite tags") },
-            text = { OutlinedTextField(input, { input = it.limitedTo(1350) }, label = { Text("Separate with commas") }) },
-            confirmButton = { TextButton({ vm.settings { it.copy(favoriteTags = parseTags(input)) }; editingTags = false }) { Text("Save") } })
+    tagDraft?.let { input ->
+        AlertDialog(onDismissRequest = { tagDraft = null }, title = { Text("Favorite tags") },
+            text = { OutlinedTextField(input, { tagDraft = it.limitedTo(1350) }, label = { Text("Separate with commas") }) },
+            confirmButton = { TextButton({
+                vm.settings { it.withFavorites(prefs.favoriteTags, input) }
+                tagDraft = null
+            }) { Text("Save") } })
     }
     if (auto) Confirm("Start tracking on scheduled nights?",
         "XP-Sleep shows a notification at bedtime. You can set a screen-off delay before recording. Unlock the phone once after restarting.",
         "Enable", { auto = false }) {
-        vm.userAction = { vm.settings { it.copy(autoTrack = true) } }; auto = false
+        vm.userAction = { vm.settings { it.enableAutoStart(plan) } }
+        auto = false
     }
 }
 

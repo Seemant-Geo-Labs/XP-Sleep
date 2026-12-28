@@ -7,6 +7,11 @@ import kotlin.math.roundToLong
 @Serializable
 enum class GoalMetric { DURATION, BEDTIME }
 
+internal fun Preferences.withChallenge(expected: SleepGoal?, updated: SleepGoal?): Preferences {
+    require(personalGoal == expected) { "Your challenge changed. Review it and try again." }
+    return copy(personalGoal = updated)
+}
+
 /** A dated personal target, independent of the alarm and bedtime reminder settings. */
 @Serializable
 data class SleepGoal(

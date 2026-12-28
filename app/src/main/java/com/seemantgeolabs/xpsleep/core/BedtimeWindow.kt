@@ -1,5 +1,7 @@
 package com.seemantgeolabs.xpsleep.core
 
+import kotlinx.serialization.Serializable
+
 enum class BedtimeDecision { WAIT, START, SKIP }
 
 /** All times are Android elapsed realtime within a single boot. No history is queried. */
@@ -36,7 +38,17 @@ data class BedtimeWindow(
     }
 }
 
-/** A change to tonight's start rule cancels a pending wait. Unrelated edits can still apply. */
-fun Preferences.stillWaitingFor(planned: Preferences) = autoTrack && screenOffMin == planned.screenOffMin &&
-    bedtime == planned.bedtime && schedule == planned.schedule && chargeOnly == planned.chargeOnly &&
-    timerOnly == planned.timerOnly
+/** Only changes to the start conditions invalidate a pending confirmation or screen-off wait. */
+@Serializable
+internal data class BedtimeStart(
+    val minute: Int, val schedule: BedSchedule, val chargeOnly: Boolean, val screenOffMin: Int, val timerOnly: Boolean,
+)
+
+internal fun Preferences.bedtimeStart() = BedtimeStart(bedtime, schedule, chargeOnly, screenOffMin, timerOnly)
+
+internal fun Preferences.enableAutoStart(reviewed: BedtimeStart): Preferences {
+    require(bedtimeStart() == reviewed) { "Your bedtime settings changed. Check them before enabling automatic tracking." }
+    return copy(autoTrack = true)
+}
+
+fun Preferences.stillWaitingFor(planned: Preferences) = autoTrack && bedtimeStart() == planned.bedtimeStart()

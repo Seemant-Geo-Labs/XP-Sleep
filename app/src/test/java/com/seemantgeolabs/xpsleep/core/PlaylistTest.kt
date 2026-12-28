@@ -59,6 +59,7 @@ class PlaylistTest {
         assertEquals(0.175f, timer.volume(end - 15_000), 0.0001f)
         assertEquals(0f, timer.volume(end), 0f)
         assertEquals(0, timer.index)
+        assertEquals(2, program.start(at, 2).index)
         assertEquals(end, timer.end)
         assertEquals(timer.copy(index = 1), timer.advance(end - 1))
         assertEquals(timer.copy(index = 2), program.start(at, 1).advance(at + 5))
