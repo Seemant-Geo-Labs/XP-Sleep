@@ -4,8 +4,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.alarms.AlarmService
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.timebase
-import com.seemantgeolabs.xpsleep.sensors.*
-import com.seemantgeolabs.xpsleep.tracking.Tracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -18,45 +16,8 @@ import java.io.File
 
 /** Feed known observations through the same accumulator, tracker, SQLite journal and alarm scheduler. */
 @RunWith(AndroidJUnit4::class)
-class TrackerSensorTest : TrackingFixture() {
-    private class Input(val prefs: Preferences, val emit: (Event, ShortArray?) -> Unit) : SensorSource {
-        private var elapsed = 0L
-        override val window = SensorWindow { elapsed }
-        var running = false
-        override fun start() { running = true }
-        override fun close() { running = false }
-
-        fun movement(active: Boolean, count: Int = 600) {
-            check(running)
-            repeat(count) {
-                val x = if (active && it % 2 == 1) 1.2 else 0.0
-                elapsed += 100
-                window.acceleration(x, 0.0, 9.8)
-            }
-        }
-
-        fun flip() {
-            check(running)
-            for (i in 0..20) {
-                elapsed += 50
-                window.acceleration(0.0, 0.0, if (i < 10) 9.81 else -9.81)
-            }
-        }
-    }
-
-    private lateinit var input: Input
+class TrackerSensorTest : TrackerFixture() {
     private val files get() = File(context.filesDir, "clips").list().orEmpty().toSet()
-
-    private fun CoroutineScope.tracker(run: Running, mic: Boolean = false, alarm: Alarm? = null, rest: Int = 0): Tracker {
-        store.begin(run, alarm)
-        repeat(rest) {
-            store.append(run, Sample(run.start + it * MINUTE, 60, Phase.QUIET, movement = 0))
-        }
-        val cp = requireNotNull(store.checkpoint())
-        return Tracker(context, this, cp, mic) { prefs, _, emit ->
-            Input(prefs, emit).also { input = it }
-        }.also { it.start(false) }
-    }
 
     @Test fun anOptedInFlipClosesTheStreamAndRestartsWithFreshReadingsAfterFiveMinutes() = runBlocking {
         val run = Running(now() - 7 * MINUTE, Preferences(flipPause = true), clock = context.timebase())

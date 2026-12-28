@@ -1,0 +1,217 @@
+package com.seemantgeolabs.xpsleep
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.platform.timebase
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TrackerBoundaryTest : TrackerFixture() {
+    private val options = Preferences(awake = AwakeSettings(snooze = true, markerMin = 1))
+
+    @Test fun successiveAwakeMarkersKeepTheReasonAndDurationBeforeEachChange() = runBlocking {
+        val run = Running(now() - 2 * MINUTE, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(false, 300)
+            engine.mark(EventType.WAKE, run.start + 30_000)
+            input.movement(false, 100)
+            engine.mark(EventType.UNLOCK, run.start + 40_000)
+            input.movement(false, 200)
+            engine.mark(EventType.SNOOZE, run.start + MINUTE)
+            val saved = requireNotNull(store.checkpoint())
+            assertEquals(listOf(30, 10, 20), saved.samples.map { it.seconds })
+            assertEquals(listOf(null, AwakeCause.MARKER, AwakeCause.UNLOCK), saved.samples.map { it.awakeCause })
+            input.movement(false)
+            val entry = requireNotNull(engine.finish(false, run.start + 2 * MINUTE))
+            assertEquals(AwakeCause.SNOOZE, entry.samples.last().awakeCause)
+            assertEquals(90, entry.samples.awakePeriods().single().seconds)
+            assertEquals(30, entry.night.sleepSec)
+            assertEquals(1, entry.night.awakeCount)
+            assertEquals(0, entry.night.unknownSec)
+            assertEquals(entry, store.session(run.id))
+        }
+    }
+
+    @Test fun aLateMarkerCannotMoveTheNextIntervalIntoAnAlreadySavedReading() = runBlocking {
+        val run = Running(now() - MINUTE, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(false, 300)
+            engine.tick(run.start + 30_000)
+            engine.mark(EventType.WAKE, run.start + 20_000)
+            input.movement(false, 300)
+            val saved = requireNotNull(engine.finish(false, run.start + MINUTE))
+            assertEquals(listOf(run.start, run.start + 30_000), saved.samples.map { it.at })
+            assertEquals(listOf(30, 30), saved.samples.map { it.seconds })
+            assertEquals(Phase.QUIET, saved.samples.first().phase)
+            assertEquals(AwakeCause.MARKER, saved.samples.last().awakeCause)
+            assertEquals(run.start + 20_000, saved.events.single { it.type == EventType.WAKE }.at)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun anUnlockDuringSettlingCannotExtendEitherPeriodByAnExtraSample() = runBlocking {
+        val run = Running(now() - 100_000, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 100)
+            engine.mark(EventType.UNLOCK, run.start + 10_000)
+            input.movement(false, 300)
+            engine.tick(run.start + 40_000)
+            input.movement(false, 200)
+            engine.tick(run.delayUntil)
+            input.movement(false, 100)
+            engine.tick(run.delayUntil + 10_000)
+            input.movement(false, 300)
+            val result = requireNotNull(engine.finish(false, run.delayUntil + 40_000))
+            assertEquals(listOf(10, 30, 20, 10, 30), result.samples.map { it.seconds })
+            assertEquals(60, NightReview(result.samples).paused)
+            assertTrue(result.samples.take(3).all { it.phase == Phase.PAUSED && it.movement == null })
+            assertEquals(AwakeCause.UNLOCK, result.samples[3].awakeCause)
+            assertEquals(Phase.QUIET, result.samples.last().phase)
+            assertEquals(30, result.night.sleepSec)
+            assertEquals(0, result.night.unknownSec)
+            assertEquals(result, store.session(run.id))
+        }
+    }
+
+    @Test fun aDelayedUpdateCannotExtendAMarkerOrReuseMotionFromBothSidesOfItsEnd() = runBlocking {
+        val run = Running(now() - 110_000, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            engine.mark(EventType.WAKE, run.start)
+            input.movement(false, 400)
+            engine.tick(run.start + 40_000)
+            input.movement(true, 400)
+            val late = engine.tick(run.start + 80_000)
+            assertEquals(60, late.recent.awakePeriods().single().seconds)
+            assertNull(late.recent.last().movement)
+            assertNull(late.signals.movement)
+            assertEquals(EventType.GAP, late.markers.last().type)
+            input.movement(false, 300)
+            val result = requireNotNull(engine.finish(false, run.start + 110_000))
+            assertEquals(30, result.night.sleepSec)
+            assertEquals(20, result.night.unknownSec)
+            assertEquals(run.start + 80_000, result.samples.last().at)
+            assertEquals(0, result.samples.last().movement)
+            assertEquals(result, store.session(run.id))
+        }
+    }
+
+    @Test fun aMarkerFromBeforeTheSessionCannotAffectTheJournal() = runBlocking {
+        val run = Running(now() - MINUTE, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            engine.mark(EventType.WAKE, run.start - 1)
+            input.movement(false)
+            val entry = requireNotNull(engine.finish(false, run.start + MINUTE))
+            assertEquals(60, entry.night.sleepSec)
+            assertEquals(0, entry.night.unknownSec)
+            assertEquals(listOf(EventType.START, EventType.STOP), entry.events.map { it.type })
+            assertEquals(Phase.QUIET, entry.samples.single().phase)
+            assertEquals(entry, store.session(run.id))
+        }
+    }
+
+    @Test fun aStalePauseCannotRewindTrackingOrTurnAnOldReadingIntoABreak() = runBlocking {
+        val run = Running(now() - MINUTE, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(false, 300)
+            engine.tick(run.start + 30_000)
+            assertFalse(engine.pause(run.start + 29_999))
+            assertTrue(input.running)
+            input.movement(false, 300)
+            val entry = requireNotNull(engine.finish(false, run.start + MINUTE))
+            assertEquals(listOf(30, 30), entry.samples.map { it.seconds })
+            assertEquals(60, entry.night.sleepSec)
+            assertEquals(listOf(EventType.START, EventType.STOP), entry.events.map { it.type })
+        }
+    }
+
+    @Test fun aShorterFinalIntervalUsesTheRemainingMarkerTimeAfterAPause() = runBlocking {
+        val run = Running(now() - 90_000, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            engine.mark(EventType.WAKE, run.start)
+            input.movement(false, 300)
+            assertTrue(engine.pause(run.start + 30_000))
+            assertTrue(engine.pause(run.start + 55_000))
+            input.movement(false, 50)
+            val justEnded = engine.tick(run.start + MINUTE + 999)
+            assertEquals(5, justEnded.recent.last().seconds)
+            assertEquals(AwakeCause.MARKER, justEnded.recent.last().awakeCause)
+            assertEquals(0, justEnded.recent.last().movement)
+            input.movement(false, 300)
+            val saved = requireNotNull(engine.finish(false, run.start + 90_000))
+            assertEquals(listOf(30, 25, 5, 30), saved.samples.map { it.seconds })
+            assertEquals(25, saved.pausedSeconds())
+            assertEquals(30, saved.night.sleepSec)
+            assertEquals(0, saved.night.unknownSec)
+            assertFalse(saved.events.any { it.type == EventType.GAP })
+        }
+    }
+
+    @Test fun aDelayedUnlockCannotShortenTheWaitForAutomaticFinish() = runBlocking {
+        val at = now()
+        val prefs = options.copy(goalMin = 60, endRule = EndRule(afterWake = true))
+        val run = Running(at - 63 * MINUTE, prefs, clock = context.timebase())
+        tracker(run, rest = 60).use { engine ->
+            input.movement(true)
+            engine.mark(EventType.UNLOCK, at - 2 * MINUTE)
+            engine.mark(EventType.UNLOCK, at - 3 * MINUTE)
+            for (step in 1 downTo 0) {
+                input.movement(true)
+                engine.tick(at - step * MINUTE)
+            }
+            assertFalse(engine.shouldFinish(at))
+            input.movement(true)
+            engine.tick(at + MINUTE)
+            assertTrue(engine.shouldFinish(at + MINUTE))
+            val saved = requireNotNull(engine.finish(false, at + MINUTE))
+            assertEquals(listOf(at - 3 * MINUTE, at - 2 * MINUTE),
+                saved.events.filter { it.type == EventType.UNLOCK }.map { it.at })
+            assertEquals(listOf(AwakeCause.MOTION, AwakeCause.UNLOCK, AwakeCause.MOTION, AwakeCause.MOTION),
+                saved.samples.takeLast(4).map { it.awakeCause })
+            assertEquals(0, saved.night.unknownSec)
+            assertEquals(1, saved.night.awakeCount)
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun aSubsecondWakeMarkerDoesNotCarryOldMotionIntoTheNextPeriod() = runBlocking {
+        val run = Running(now() - MINUTE, options, clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(true, 9)
+            engine.mark(EventType.WAKE, run.start + 999)
+            assertNull(engine.tick(run.start + 999).signals.movement)
+            engine.mark(EventType.UNLOCK, run.start + 999)
+            input.movement(false, 300)
+            val saved = requireNotNull(engine.finish(false, run.start + 30_999))
+            val sample = saved.samples.single()
+            assertEquals(run.start + 999, sample.at)
+            assertEquals(30, sample.seconds)
+            assertEquals(0, sample.movement)
+            assertEquals(AwakeCause.UNLOCK, sample.awakeCause)
+            assertEquals(listOf(EventType.START, EventType.WAKE, EventType.UNLOCK, EventType.STOP),
+                saved.events.map { it.type })
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+
+    @Test fun aLateTickAfterSettlingCannotAttributeTheCombinedSensorWindowToRest() = runBlocking {
+        val run = Running(now() - 105_000, options.copy(delayMin = 1), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.movement(false, 300)
+            engine.tick(run.start + 30_000)
+            input.movement(false, 450)
+            val expired = engine.tick(run.start + 75_000)
+            assertNull(expired.signals.movement)
+            assertEquals(60, NightReview(expired.recent).paused)
+            assertEquals(run.start + 75_000, expired.markers.single { it.type == EventType.GAP }.at)
+            input.movement(false, 300)
+            val saved = requireNotNull(engine.finish(false, run.start + 105_000))
+            assertEquals(15, saved.night.unknownSec)
+            assertEquals(30, saved.night.sleepSec)
+            assertEquals(listOf(null, null, 0), saved.samples.map { it.movement })
+            assertEquals(saved, store.session(run.id))
+        }
+    }
+}

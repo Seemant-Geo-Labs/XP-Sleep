@@ -47,7 +47,9 @@ internal class AwakeDetection(
     private val scale: Double,
 ) {
     private val activity = (raw.activity ?: 0) * scale
-    private val rise = raw.activityPulse?.let { bpm -> previous.mapNotNull { it.activityPulse }.mean()?.let { bpm - it } } ?: 0
+    // Motion can remain continuous while a strap disconnects. Restart the pulse baseline independently.
+    private val pulseHistory = previous.takeLastWhile { it.activityPulse != null }.mapNotNull { it.activityPulse }
+    private val rise = raw.activityPulse?.let { bpm -> pulseHistory.mean()?.let { bpm - it } } ?: 0
     val restless = activity >= 18 || rise >= 12
 
     fun cause(): AwakeCause? {
@@ -67,10 +69,9 @@ internal class AwakeDetection(
 
     private fun elevatedPulse(): Boolean {
         val pulse = raw.activityPulse ?: return false
-        val last = previous.lastOrNull()?.activityPulse ?: return false
-        if (settings.pulse == Sensitivity.OFF || previous.size < 4) return false
-        val prior = previous.dropLast(1).takeLastWhile { it.activityPulse != null }.mapNotNull { it.activityPulse }
-        if (prior.size < 3) return false
+        if (settings.pulse == Sensitivity.OFF || pulseHistory.size < 4) return false
+        val last = pulseHistory.last()
+        val prior = pulseHistory.dropLast(1)
         val baseline = prior.sorted()[prior.size / 2]
         val threshold = settings.pulse.threshold(30, 22, 15)
         return (minOf(pulse, last) - baseline) * 100 >= baseline * threshold
@@ -120,14 +121,17 @@ class AwakeMarkers(private val prefs: Preferences, events: List<Event>) {
         for (event in events) record(event.type, event.at)
     }
 
-    fun record(type: EventType, at: Long): Boolean {
+    /** Close the previous interval before a later marker replaces its cause and deadline. */
+    fun record(type: EventType, at: Long, beforeChange: () -> Unit = {}): Boolean {
         val marker = prefs.awake.marker(type, prefs.detectUnlock) ?: return false
         if (at < since) return false
+        beforeChange()
         cause = marker
         since = at
         end = at + prefs.awake.markerMin * MINUTE
         return true
     }
 
-    fun at(time: Long) = cause.takeIf { time in since until end }
+    fun endAt(time: Long) = end.takeIf { time in since until it }
+    fun at(time: Long) = cause.takeIf { endAt(time) != null }
 }

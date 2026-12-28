@@ -60,6 +60,40 @@ class AwakeDetectionTest {
         assertEquals(AwakeCause.PULSE, classify(pulse(122), usual, prior).awakeCause)
     }
 
+    @Test fun aReturningHeartSignalCannotUseAnOldBaselineAcrossMissingOrSparsePulse() {
+        val moving = raw.copy(movement = 45, bpm = 80)
+        val quiet = moving.copy(movement = 0)
+        assertEquals(AwakeCause.BOTH, classify(moving).awakeCause)
+        assertEquals(Phase.MOVING, classify(quiet).phase)
+        val missing = history.last().copy(bpm = null)
+        val sparse = history.last().copy(sparse = setOf(SignalMetric.HEART))
+        for (breakPoint in listOf(missing, sparse)) {
+            val before = history.takeLast(4).dropLast(1) + breakPoint
+            assertEquals(Phase.MOVING, classify(moving, earlier = before).phase)
+            assertNull(classify(moving, earlier = before).awakeCause)
+            assertEquals(Phase.QUIET, classify(quiet, earlier = before).phase)
+            val recent = before.dropLast(2) + breakPoint.copy(at = at - MINUTE) + history.last().copy(bpm = 79)
+            assertNull(classify(moving, earlier = recent).awakeCause)
+            assertEquals(Phase.QUIET, classify(quiet, earlier = recent).phase)
+            assertEquals(AwakeCause.BOTH, classify(moving.copy(bpm = 89), earlier = recent).awakeCause)
+        }
+    }
+
+    @Test fun sustainedMovementUsesTheSameSensitivityForEachInterval() {
+        val settings = usual.copy(light = Sensitivity.LOW, motion = Sensitivity.NORMAL,
+            sound = Sensitivity.HIGH, pulse = Sensitivity.OFF)
+        val prefs = Preferences(sensitivity = 100, awake = settings)
+        assertEquals(prefs, json.decodeFromString<Preferences>(json.encodeToString(prefs)).checked())
+        val moving = raw.copy(movement = 32)
+        val prior = history.last().copy(movement = 32)
+        assertEquals(AwakeCause.MOTION, Analysis.classify(moving, listOf(prior), prefs).awakeCause)
+        assertNull(Analysis.classify(moving, listOf(prior.copy(movement = 31)), prefs).awakeCause)
+        assertNull(Analysis.classify(moving.copy(movement = 31), listOf(prior), prefs).awakeCause)
+        assertNull(Analysis.classify(moving, listOf(prior), prefs.copy(sensitivity = 50)).awakeCause)
+        assertNull(Analysis.classify(moving, listOf(prior.copy(sparse = setOf(SignalMetric.MOVE))), prefs).awakeCause)
+        assertNull(Analysis.classify(moving, listOf(prior.copy(at = prior.at - 5001)), prefs).awakeCause)
+    }
+
     @Test fun lightAndSoundAreOptionalAndNeedActivityAndAnUnbrokenBaseline() {
         val rise = listOf(10, 30, 100)
         val db = listOf(12, 18, 25)
@@ -141,6 +175,33 @@ class AwakeDetectionTest {
         val blank = AwakeMarkers(Preferences(), emptyList())
         assertNull(blank.at(at))
         assertFalse(blank.record(EventType.SNOOZE, at))
+    }
+
+    @Test fun anAcceptedMarkerClosesTheCurrentIntervalWhileItsCauseIsStillAvailable() {
+        val markers = AwakeMarkers(Preferences(), listOf(Event(at, EventType.WAKE)))
+        val next = at + 10_000
+        assertNull(markers.endAt(at - 1))
+        assertEquals(at + 2 * MINUTE, markers.endAt(at))
+        assertEquals(at + 2 * MINUTE, markers.endAt(at + 2 * MINUTE - 1))
+        assertNull(markers.endAt(at + 2 * MINUTE))
+        var changes = 0
+        fun close() {
+            assertEquals(AwakeCause.MARKER, markers.at(at))
+            assertEquals(at + 2 * MINUTE, markers.endAt(next))
+            changes++
+        }
+        assertFalse(markers.record(EventType.NOTE, next, ::close))
+        assertFalse(markers.record(EventType.SNOOZE, next, ::close))
+        assertFalse(markers.record(EventType.UNLOCK, at - 1, ::close))
+        assertEquals(0, changes)
+        assertThrows(IllegalStateException::class.java) {
+            markers.record(EventType.UNLOCK, next) { error("Checkpoint failed") }
+        }
+        assertEquals(AwakeCause.MARKER, markers.at(next))
+        assertTrue(markers.record(EventType.UNLOCK, next, ::close))
+        assertEquals(1, changes)
+        assertEquals(AwakeCause.UNLOCK, markers.at(next))
+        assertEquals(next + 2 * MINUTE, markers.endAt(next))
     }
 
     @Test fun markingAnUnlockDoesNotAloneFinishTracking() {

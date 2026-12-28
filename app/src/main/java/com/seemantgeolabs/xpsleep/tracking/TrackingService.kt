@@ -185,7 +185,7 @@ class TrackingService : Service() {
             MARK -> current.mark(EventType.NOTE, note = value)
             TAGS -> current.updateTags(value)
             AWAKE -> current.mark(EventType.WAKE)
-            DELAY -> current.delayStart(value.toIntOrNull() ?: 0)
+            DELAY -> current.endSettling()
             STOP, DISCARD -> { finish(intent.action == DISCARD); return }
             else -> {
                 val type = wakeEvents.firstOrNull { it.name == intent.action } ?: return

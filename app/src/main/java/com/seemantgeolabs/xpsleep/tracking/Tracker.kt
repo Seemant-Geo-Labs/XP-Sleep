@@ -47,7 +47,7 @@ internal class Tracker(
     private val events = checkpoint.events.toMutableList()
     private var cursor = checkpoint.lastTime
     private val markers = AwakeMarkers(checkpoint.run.prefs, events)
-    private var lastUnlock = events.lastOrNull { it.type == EventType.UNLOCK }?.at
+    private var lastUnlock = events.asSequence().filter { it.type == EventType.UNLOCK }.maxOfOrNull { it.at }
     private var cueJob: Job? = null
     private var hub: SensorSource? = null
     private var clipCount = events.count { it.clip != null }
@@ -181,17 +181,18 @@ internal class Tracker(
     }
 
     fun mark(type: EventType, at: Long = time(), note: String = "", wake: WakeMark? = null) {
+        if (at < run.start || events.size >= MAX_EVENTS) return
         if (wake != null && events.any { it.type == type && it.wake?.occurrence == wake.occurrence }) return
-        if (type == EventType.UNLOCK && (!run.prefs.detectUnlock || run.paused)) return
-        if (type == EventType.UNLOCK) lastUnlock = at
-        if (markers.record(type, at) && run.needsSensors) {
-            flush(at, force = true)
-            cursor = at
+        if (type == EventType.UNLOCK) {
+            if (!run.prefs.detectUnlock || run.paused) return
+            lastUnlock = maxOf(at, lastUnlock ?: at)
         }
+        markers.record(type, at) { closeInterval(at) }
         add(Event(at, type, note.limitedTo(1000), wake = wake))
     }
 
     fun pause(at: Long, minutes: Int = 0, revision: Int = run.pauseRevision, flipped: Boolean = false): Boolean {
+        if (at < cursor) return false
         val next = run.changePause(at, minutes, revision) ?: return false
         val transition = run.pauseEnd(at)
         val details = when {
@@ -231,11 +232,23 @@ internal class Tracker(
         store.append(run)
     }
 
-    fun delayStart(minutes: Int) {
-        val at = time()
-        flush(at, force = true)
-        run = run.copy(delayUntil = at + minutes.coerceIn(0, 120) * MINUTE)
+    fun endSettling(at: Long = time()) {
+        if (at !in cursor until run.delayUntil) return
+        closeInterval(at)
+        run = run.copy(delayUntil = at)
         store.append(run)
+    }
+
+    private fun closeInterval(at: Long) {
+        if (!run.needsSensors || at <= cursor) return
+        if (at - cursor < 1000) hub?.window?.discardInterval() else flush(at, force = true)
+        cursor = at
+    }
+
+    private fun gap(at: Long, from: Long) {
+        hub?.window?.discardInterval()
+        if (at - from > 5000) mark(EventType.GAP, at)
+        cursor = at
     }
 
     private fun flush(at: Long, force: Boolean = false) {
@@ -243,25 +256,30 @@ internal class Tracker(
             store.append(run, interval)
             samples += interval
         }
-        if (!run.needsSensors) return
-        if (at - cursor > MINUTE) {
-            // The accumulator has no per-reading timestamps. It cannot identify the final minute of a gap.
-            hub?.window?.discardInterval()
-            mark(EventType.GAP, at)
-            cursor = at
-            return
+        if (!run.needsSensors || at <= cursor) return
+        if (at - cursor > MINUTE) return gap(at, cursor)
+        val limit = if (cursor < run.delayUntil) run.delayUntil else markers.endAt(cursor)
+        val boundary = limit?.takeIf { it <= at }
+        val seconds = (((boundary ?: at) - cursor) / 1000).toInt()
+        if (boundary != null && (seconds == 0 || at - boundary >= 1000)) {
+            // We know the marker or settling time. Readings from either side cannot be separated.
+            if (seconds > 0) save(Sample(cursor, seconds, Phase.UNKNOWN))
+            return gap(at, boundary)
         }
-        val seconds = ((at - cursor) / 1000).toInt()
-        if (seconds < 1 || (!force && seconds < 30)) return
+        if (seconds < 1 || (!force && boundary == null && seconds < 30)) return
         val raw = hub?.window?.sample(cursor, seconds) ?: Sample(cursor, seconds, Phase.UNKNOWN)
+        save(raw)
+        cursor = boundary ?: (cursor + seconds * 1000)
+        if (!force) smartActions(at)
+    }
+
+    private fun save(raw: Sample) {
         val data = when {
-            cursor < run.delayUntil -> Sample(cursor, seconds, Phase.PAUSED)
+            cursor < run.delayUntil -> Sample(cursor, raw.seconds, Phase.PAUSED)
             else -> Analysis.classify(raw, samples, run.prefs, markers.at(cursor))
         }
         store.append(run, data)
         samples += data
-        cursor += seconds * 1000
-        if (!force) smartActions(at)
     }
 
     private fun smartActions(at: Long) {
