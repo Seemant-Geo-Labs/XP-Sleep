@@ -88,6 +88,9 @@ class WakeCheckTest {
         assertEquals(2, both.count)
         assertEquals(soon, both.first)
         assertNull(both.nextPrompt)
+        val sameTime = soon.copy(id = "same")
+        assertEquals(soon, PendingChecks(all + sameTime, at + 11 * MINUTE).first)
+        assertEquals(sameTime, PendingChecks(listOf(sameTime) + all, at + 11 * MINUTE).first)
         assertEquals(first, PendingChecks(all, at + 12 * MINUTE).first)
         assertNull(PendingChecks(all, at + 15 * MINUTE).first)
     }

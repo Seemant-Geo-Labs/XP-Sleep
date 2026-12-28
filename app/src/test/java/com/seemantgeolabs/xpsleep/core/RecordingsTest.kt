@@ -93,6 +93,24 @@ class RecordingsTest {
         assertThrows(IllegalArgumentException::class.java) { Recording(a.night, a.events.last()) }
     }
 
+    @Test fun starringAndRemovingClipsRecountOnlyTheAffectedRecordings() {
+        val starred = a.events.first { it.starred }
+        val other = a.events.first { it.clip != null && !it.starred }
+        val id = requireNotNull(other.clip)
+        val both = a.star(id).checked()
+        assertEquals(a.night.copy(starredCount = 6), both.night)
+        assertEquals(a.events.map { if (it == other) it.copy(starred = true) else it }, both.events)
+        assertEquals(a, both.star(id))
+        val removed = both.removeClips(setOf(requireNotNull(starred.clip), id, "absent")).checked()
+        assertEquals(a.night.copy(clipCount = 13, starredCount = 4), removed.night)
+        assertEquals(a.events.map {
+            if (it == other || it == starred) it.copy(clip = null, starred = false) else it
+        }, removed.events)
+        assertEquals(removed, removed.removeClips(setOf(id)))
+        assertEquals(a.withoutClips(), removed.withoutClips())
+        assertThrows(IllegalArgumentException::class.java) { removed.star(id) }
+    }
+
     @Test fun waveformIncludesNegativeFullScaleAtTheVeryEndAndPreservesSilence() {
         val file = temp.newFile()
         val samples = ShortArray(16_003)

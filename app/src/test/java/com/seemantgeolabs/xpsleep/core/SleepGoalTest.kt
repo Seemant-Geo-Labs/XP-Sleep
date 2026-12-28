@@ -108,4 +108,20 @@ class SleepGoalTest {
         assertEquals(0, result(before.map { it.copy(excluded = true) }, 3).recorded)
         assertEquals(1, result(before, 3).recorded)
     }
+
+    @Test fun bedtimeProgressUsesTheLongestMainSleepAndTheRecordedReportingDay() {
+        val morning = log(0, 300, 480)
+        val evening = log(0, 120, 1140)
+        val nap = log(0, 420, 970, nap = true)
+        val goal = bedtime.copy(target = 120)
+        val before = result(listOf(evening, nap, morning), 0, goal)
+        assertEquals(1, before.recorded)
+        assertEquals(-3600L, before.balanceSec)
+        assertEquals(0, before.onTarget)
+        val cutoff = SleepDay(12 * 60, endDate = false)
+        val after = GoalProgress(goal, listOf(evening, nap, morning), day, cutoff)
+        assertEquals(9 * 3600L, after.balanceSec)
+        assertEquals(1, after.onTarget)
+        invalid { GoalProgress(goal, emptyList(), day, SleepDay(1440)) }
+    }
 }

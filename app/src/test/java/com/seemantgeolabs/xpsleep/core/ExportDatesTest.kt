@@ -61,6 +61,18 @@ class ExportDatesTest {
         assertThrows(IllegalArgumentException::class.java) { utc.end(start, "$start", 2.0) }
     }
 
+    @Test fun durationOnlyDisambiguatesAStartWhenItAlsoFitsTheRecordingLimits() {
+        val first = instant("2026-11-01T05:30:00Z")
+        val second = first + HOUR
+        val wall = "1.11.2026 1:30"
+        fun inferred(ms: Long) = newYork.start("", wall, "${second + ms}", ms.toDouble() / HOUR)
+        assertEquals(first, inferred(999))
+        assertEquals(second, inferred(1000))
+        assertEquals(second, inferred(MAX_NIGHT))
+        assertEquals(first, inferred(MAX_NIGHT + 1))
+        assertEquals(first, newYork.start("", wall, "invalid", 1.0))
+    }
+
     @Test fun scheduledTimesOutsideTheSupportedRangeRemainUnanswered() {
         assertEquals(1_000_000_000_000L, utc.scheduled("1000000000", 0))
         assertEquals(10_000_000_000L, utc.scheduled("10000000000", 0))

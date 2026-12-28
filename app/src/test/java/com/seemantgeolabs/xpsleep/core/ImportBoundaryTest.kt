@@ -53,9 +53,46 @@ class ImportBoundaryTest {
         }
         val partial = read(record + ",".repeat(15) + "4.5").single()
         assertEquals(listOf(4.5, null, null), partial.samples.map { it.importedNoise })
+        val sparse = read(record + ",".repeat(13) + "1,,0").single()
+        assertEquals(listOf(1.0, null, 0.0), sparse.samples.map { it.importedNoise })
         for (invalid in listOf("3,5", "bad,2,3", "1,2,3,4")) {
             assertThrows(IllegalArgumentException::class.java) { read(record + ",".repeat(13) + invalid) }
         }
+        val shifted = ",".repeat(13) + "1,2,3"
+        assertThrows(IllegalArgumentException::class.java) { read(record.replace(",Geo,", ",Other,") + shifted) }
+        assertThrows(IllegalArgumentException::class.java) { read(record + ",UTC" + ",".repeat(12) + "1,2,3") }
+        assertThrows(IllegalArgumentException::class.java) { read(record + ",".repeat(19) + "4") }
+    }
+
+    @Test fun eachSleepExportHeaderNeedsAnIdColumnAndBothDateColumns() {
+        val row = "$first,UTC,$first,$second,1"
+        for (field in listOf("Id", "From", "To")) {
+            val incomplete = header.replace(field, "Other")
+            assertThrows(IllegalArgumentException::class.java) { read("$header\n$row\n$incomplete\n$row") }
+        }
+    }
+
+    @Test fun anImportedEventAtTheTextLimitKeepsItsOriginalValueAndTime() {
+        val prefix = "REM_START-$first-"
+        val longest = prefix.padEnd(1000, 'x')
+        assertEquals(ExportEvent("REM_START", first, longest.removePrefix(prefix)), longest.exportEvent())
+        assertNull((longest + "x").exportEvent())
+        val record = read("$header,Event\n$first,UTC,,$second,1,$longest,REM_END-$second").single()
+        assertEquals(longest, record.events.first().note)
+        assertEquals(listOf(StageInterval(ImportedStage.REM, first, second)), record.events.importedStages())
+    }
+
+    @Test fun minutePrecisionKeepsTheFirstBinWithinItsActualMinuteAcrossMidnight() {
+        val day = Instant.parse("2026-11-01T23:59:00Z").toEpochMilli()
+        val night = Night(day + 59_999, day + 5 * MINUTE, zone = "UTC")
+        val labels = listOf("23:59", "00:01", "00:03")
+        assertTrue(ExportTimes.boundaries(night, emptyList()).isEmpty())
+        assertEquals(listOf(0, 60, 180, 240), ExportTimes.boundaries(night, labels))
+        val next = night.copy(start = day + MINUTE)
+        assertEquals(listOf(0, 80, 160, 240), ExportTimes.boundaries(next, labels))
+        val longer = Night(day, day + MAX_NIGHT, zone = "UTC")
+        assertEquals(listOf(0, 60, 86400, 86460, 172800),
+            ExportTimes.boundaries(longer, listOf("23:59", "00:00", "23:59", "00:00")))
     }
 
     @Test fun eventFieldsCanShiftWithinTheMeasurementColumnsWithoutTurningNotesIntoReadings() {

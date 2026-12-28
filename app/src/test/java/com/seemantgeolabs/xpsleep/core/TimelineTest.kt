@@ -136,6 +136,38 @@ class TimelineTest {
         assertEquals(saved, Analysis.finish(run, start + 2000, listOf(before) + tiny, emptyList()))
     }
 
+    @Test fun aOneSecondTrimRetainsBothBoundaryEventsAndOnlyCompleteReadings() {
+        val from = start + MINUTE
+        val to = from + 1000
+        val markers = listOf(from - 1, from, to, to + 1).map { Event(it, EventType.NOTE) }
+        val original = Analysis.finish(run, session.night.end, samples, markers)
+        val trimmed = Analysis.trim(original, from, to)
+        assertEquals(listOf(samples[1].copy(seconds = 1, snoreSec = 0)), trimmed.samples)
+        assertEquals(markers.subList(1, 3), trimmed.events)
+        assertEquals(1, trimmed.night.sleepSec)
+        val straddling = Analysis.trim(original, from - 1, to - 1)
+        assertTrue(straddling.samples.isEmpty())
+        assertFalse(straddling.night.hasSleepEstimate)
+        assertEquals(1, straddling.night.unknownSec)
+        assertEquals(markers.take(2), straddling.events)
+    }
+
+    @Test fun aMergeCanKeepTheLastAllowedSampleEventTagAndCharacter() {
+        val data = List(MAX_SAMPLES) { Sample(start + it * 1000L, 1, Phase.QUIET) }
+        val markers = List(MAX_EVENTS) { Event(start + it * 1000L, EventType.NOTE, "Marker $it") }
+        val tags = List(32) { "Tag$it" }
+        val saved = Analysis.finish(run, start + MAX_SAMPLES * 1000L, data, markers)
+        val (a, b) = Timeline.split(saved, MAX_SAMPLES / 2)
+        val first = a.copy(night = a.night.copy(tags = tags.take(16), note = "a".repeat(7999)))
+        val second = b.copy(night = b.night.copy(tags = tags.drop(16), note = "b".repeat(7999)))
+        val merged = Timeline.merge(first, second)
+        assertEquals(tags, merged.night.tags)
+        assertEquals(first.night.note + "\n\n" + second.night.note, merged.night.note)
+        assertEquals(data, merged.samples)
+        assertEquals(markers, merged.events)
+        assertEquals(saved.night.sleepSec, merged.night.sleepSec)
+    }
+
     @Test fun trimHandlesBothEdgesAndTheEndOfAnInterruptedSession() {
         val trimmed = Analysis.trim(session, start + 90_000, start + 3 * MINUTE + 30_000)
         assertEquals(listOf(30, 60, 30), trimmed.samples.map { it.seconds })

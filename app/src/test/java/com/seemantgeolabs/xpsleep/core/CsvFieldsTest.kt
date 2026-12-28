@@ -97,7 +97,7 @@ class CsvFieldsTest {
         }.single()
         assertEquals(1, read("", "0.00028").totalSec)
         assertEquals(172800, read("", "48").totalSec)
-        for (value in listOf("48.1", "-1", "Infinity", "NaN")) {
+        for (value in listOf("", "48.001", "-1", "Infinity", "NaN")) {
             assertThrows(IllegalArgumentException::class.java) { read("", value) }
             assertEquals(3600, read("${start + HOUR}", value).sleepSec)
         }
@@ -114,7 +114,10 @@ class CsvFieldsTest {
         val exact = block.repeat(39) + "x".repeat(remaining)
         assertEquals(listOf("ok"), read(exact))
         assertThrows(IllegalArgumentException::class.java) { read(exact + "x") }
+        assertEquals(listOf("ok"), read("x".repeat(65_536) + ",next"))
+        assertEquals(listOf("ok"), read("\"" + "x".repeat(65_536) + "\""))
         assertThrows(IllegalArgumentException::class.java) { read("x".repeat(65_537) + ",next") }
+        assertThrows(IllegalArgumentException::class.java) { read("\"value\"\u0000") }
         assertThrows(IllegalArgumentException::class.java) { read("\"value\" \"other\"") }
         assertThrows(IllegalArgumentException::class.java) { read("\"\" \"other\"") }
         assertEquals(listOf("ok"), read("\"\""))

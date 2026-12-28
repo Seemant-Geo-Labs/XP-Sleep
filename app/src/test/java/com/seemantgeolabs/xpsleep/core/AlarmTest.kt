@@ -122,6 +122,14 @@ class AlarmTest {
         ).forEach { assertThrows(IllegalArgumentException::class.java) { it.checked() } }
     }
 
+    @Test fun elapsedMotionTimesAreUsableForLessThanTwoSecondsAndNeverBeforeBoot() {
+        assertFalse((-1L).isRecentMotion(0))
+        assertFalse(1L.isRecentMotion(0))
+        assertTrue(0L.isRecentMotion(0))
+        assertTrue(0L.isRecentMotion(1999))
+        assertFalse(0L.isRecentMotion(2000))
+    }
+
     @Test fun flipsInEitherDirectionRequireAStableFaceEvenAtTheThreshold() {
         for (side in listOf(-1f, 1f)) {
             val detector = FlipDetector()

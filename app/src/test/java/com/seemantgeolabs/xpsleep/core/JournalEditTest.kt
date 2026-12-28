@@ -13,6 +13,8 @@ class JournalEditTest {
     @Test fun onlyAddingNotesPreservesFractionalMinutesAndAnnotatedManualData() {
         assertEquals(1, night.awakeMinutes)
         val n = night.copy(unknownSec = 5, clipCount = 1)
+        assertEquals(0, night.copy(unknownSec = 6).awakeMinutes)
+        assertEquals(1, n.awakeMinutes)
         val events = listOf(Event(start, EventType.NOTE, clip = "kept"))
         val saved = Session(n, events = events)
         val draft = n.copy(note = "Slept #well #Hike #evening", rating = 4.5, excluded = true, dream = "Moon")
@@ -74,6 +76,10 @@ class JournalEditTest {
     }
 
     @Test fun invalidDatesAreRejectedBeforeAnyDataChanges() {
+        val zero = JournalEdit(entry, night.copy(start = end), 0)
+        val message = "End must come after start. Check the dates."
+        assertEquals(message, zero.problem(at))
+        assertEquals(message, assertThrows(IllegalArgumentException::class.java) { zero.save("", at) }.message)
         for (bad in listOf(night.copy(start = end), night.copy(start = end + 1), night.copy(start = end - 999),
             night.copy(start = end - MAX_NIGHT - 1), night.copy(start = -1), night.copy(start = 4_102_444_800_001),
             night.copy(end = end + MINUTE + 1))) {
@@ -101,6 +107,9 @@ class JournalEditTest {
         assertTrue(edit.canChangeTimes)
         assertTrue(edit.trimming)
         assertNull(edit.problem(at))
+        for (oneEdge in listOf(n.copy(start = draft.start), n.copy(end = draft.end))) {
+            assertNull(JournalEdit(tracked, oneEdge, 0).problem(at))
+        }
         assertEquals(listOf(events.first(), events.last()), edit.removedClips)
         val result = edit.save("Tea", at)
         assertEquals(180, result.night.sleepSec)

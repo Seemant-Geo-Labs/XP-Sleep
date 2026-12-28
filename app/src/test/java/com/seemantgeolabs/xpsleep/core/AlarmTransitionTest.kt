@@ -17,6 +17,12 @@ class AlarmTransitionTest {
     private val pinned = once.copy(date = day.toEpochDay())
     private val daily = Alarm(minute = 90, days = 127)
 
+    @Test fun theLocalCalendarUsesTheSameTimeAsTheSelectedAlarm() {
+        val before = day.minusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        assertEquals(pinned.next(before), day.alarmAt(pinned.minute, before))
+        assertEquals(day.at(90, ZoneId.systemDefault()), day.alarmAt(pinned.minute, before))
+    }
+
     @Test fun aNewOneTimeAlarmCanStillRingInTheRemainingLocalHour() {
         assertEquals(first, pinned.next(first - 1, zone))
         for (at in listOf(first, first + MINUTE, second - 30 * MINUTE, second - 1)) {

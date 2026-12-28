@@ -40,6 +40,28 @@ class InsightsTest {
             assertThrows(IllegalArgumentException::class.java) { Trends(emptyList(), goal, 1, sunday) }
         }
         assertEquals(366, Trends(emptyList(), 1440, 366, sunday).calendar.size)
+        val current = Trends(emptyList(), 1, 1)
+        assertEquals(current.until, current.start)
+        assertEquals(1, current.goal)
+        assertThrows(IllegalArgumentException::class.java) { Trends(emptyList(), 1, 1, sunday, ReportOptions(101)) }
+    }
+
+    @Test fun scaleUsesTheSameMarginAboveAndBelowTheObservedRangeAcrossMidnight() {
+        val data = Trends(listOf(night(-1, 460), night(0, 440)), 480, 2, sunday)
+        val series = TrendSeries(data, TrendMetric.BED)
+        assertEquals(1410.0, series.average)
+        assertEquals(0f, series.scale(1398.0), 0.0001f)
+        assertEquals(1f / 12, series.scale(1400.0), 0.0001f)
+        assertEquals(11f / 12, series.scale(1420.0), 0.0001f)
+        assertEquals(1f, series.scale(1422.0), 0.0001f)
+        assertEquals(1f, series.scale(3.0), 0.0001f)
+        assertTrue(series.connected(1439.0, 0.0))
+        assertFalse(series.connected(689.0, 690.0))
+        val later = PeriodMean(3, 10.0)
+        val earlier = PeriodMean(7, 1430.0)
+        assertEquals(20.0, TrendMetric.BED.difference(later, earlier), 0.0)
+        assertEquals(-20.0, TrendMetric.BED.difference(earlier, later), 0.0)
+        assertEquals(-1420.0, TrendMetric.SLEEP.difference(later, earlier), 0.0)
     }
 
     @Test fun napsAddToTheDayButDoNotDisplaceTheLongestNightsTimesAndMeasurements() {
@@ -205,5 +227,8 @@ class InsightsTest {
         assertEquals(-480, Trends.travelShift(london, summer, tokyo))
         assertEquals(0, Trends.travelShift(zone, winter, zone))
         assertEquals(60, Trends.travelShift(ZoneId.of("Pacific/Apia"), winter, ZoneId.of("Etc/GMT+12")))
+        assertEquals(-60, Trends.travelShift(ZoneId.of("Etc/GMT+12"), winter, ZoneId.of("Pacific/Apia")))
+        assertEquals(-720, Trends.travelShift(ZoneId.of("Etc/GMT-12"), winter, zone))
+        assertEquals(-720, Trends.travelShift(ZoneId.of("Etc/GMT+12"), winter, zone))
     }
 }

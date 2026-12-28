@@ -153,7 +153,20 @@ class ArchiveLimitsTest {
         Wav.save(clip, ShortArray((1024 * 1024 - 44) / 2 + 1))
         invalid { backup(audio) }
         Wav.save(clip, ShortArray(0))
+        assertFalse(Wav.valid(clip.readBytes()))
         invalid { backup(audio) }
+    }
+
+    @Test fun recordingsAreStandardLittleEndianMonoPcmFromTheFirstToTheLastSample() {
+        val pcm = shortArrayOf(Short.MIN_VALUE, -1, 0, Short.MAX_VALUE)
+        val expected = "RIFF".toByteArray() + byteArrayOf(44, 0, 0, 0) + "WAVEfmt ".toByteArray() +
+            byteArrayOf(16, 0, 0, 0, 1, 0, 1, 0, -128, 62, 0, 0, 0, 125, 0, 0, 2, 0, 16, 0) +
+            "data".toByteArray() + byteArrayOf(8, 0, 0, 0, 0, -128, -1, -1, 0, 0, -1, 127)
+        Wav.save(clip, pcm)
+        assertArrayEquals(expected, clip.readBytes())
+        Wav.read(clip) { assertArrayEquals(expected, it) }
+        assertFalse(Wav.valid(expected.copyOf(expected.size - 1)))
+        assertFalse(Wav.valid(expected + byteArrayOf(0, 0)))
     }
 
     @Test fun reviewedEntriesCannotChangeIdentityBeforeRestore() {

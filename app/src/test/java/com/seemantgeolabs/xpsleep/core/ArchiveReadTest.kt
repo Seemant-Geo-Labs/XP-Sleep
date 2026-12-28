@@ -48,6 +48,28 @@ class ArchiveReadTest {
         assertTrue(cache.root.listFiles().orEmpty().isEmpty())
     }
 
+    @Test fun previewIdentifiesTheSourceAndKeepsOnlyTheStagedRecords() {
+        val original = Night(start, start + HOUR, id = "record", zone = "UTC")
+        val summary = ByteArrayOutputStream().also { SleepCsv.write(listOf(original), it) }.toByteArray()
+        val backup = zip("manifest.json" to json.encodeToString(info.copy(records = 1)),
+            "records/record.json" to json.encodeToString(Session(original)))
+        val imported = original.copy(source = Source.SLEEP_AS_ANDROID, id = "saa-$start")
+        for ((bytes, format, expected) in listOf(
+            Triple(history.toByteArray(), SleepCsv.SLEEP_EXPORT, imported),
+            Triple(zip("data/SLEEP-EXPORT.CSV" to history), "Sleep as Android ZIP · history only", imported),
+            Triple(summary, "XP-Sleep CSV", original),
+            Triple(backup, "XP-Sleep backup", original),
+        )) {
+            Archive.prepare(bytes.inputStream(), cache.root).use { batch ->
+                assertEquals(format, batch.format)
+                assertEquals(listOf(expected), batch.nights)
+                assertEquals(Session(expected), batch.session(expected))
+                assertEquals(listOf("${expected.id}.json"), batch.dir.list().orEmpty().toList())
+            }
+            assertTrue(cache.root.listFiles().orEmpty().isEmpty())
+        }
+    }
+
     @Test fun damagedEntriesFailBeforeThePreviewAndLeaveNoStagedFiles() {
         val sources = listOf("manifest.json" to manifest, "sleep-export.csv" to history)
         for (source in sources) {

@@ -29,6 +29,7 @@ class ValidationTest {
             invalid { night.copy(id = id).checked() }
         }
         assertThrows(DateTimeException::class.java) { night.copy(zone = "Utter/Nonsense").checked() }
+        assertThrows(DateTimeException::class.java) { night.copy(zone = "z".repeat(80)).checked() }
         invalid { night.copy(zone = "z".repeat(81)).checked() }
         val last = 4_102_444_800_000L
         listOf(0L, last).forEach {
@@ -119,6 +120,9 @@ class ValidationTest {
         with(sample, sample.copy(at = start + 30_000))
         bounds(1..86400) { with(sample.copy(seconds = it)) }
         with(sample.copy(at = full.end - 29_001))
+        invalid { with(sample.copy(bpm = 0)) }
+        invalid { with(sample.copy(sparse = setOf(SignalMetric.MOVE))) }
+        invalid { with(sample.copy(phase = Phase.PAUSED, estimatedPhase = Phase.AWAKE)) }
         invalid { with(sample.copy(at = full.end - 29_000)) }
         invalid { with(sample.copy(at = full.end + 1)) }
         invalid { with(sample.copy(at = start - 1)) }

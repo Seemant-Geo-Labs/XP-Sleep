@@ -63,6 +63,7 @@ class QuietHrvTest {
         val result = requireNotNull((sixty + ones).quietHrv(start, end))
         assertEquals(QuietHrv(start, 0, end, 5000), result)
         result.checkBounds(start, end)
+        QuietHrv(start, 5000, end, 0).checkBounds(start, end)
         val middle = start + 4 * HOUR
         assertNull((windows(middle - 5 * MINUTE + 1, 10) + last).quietHrv(start, end))
         assertNull((first + windows(middle - 1, 10)).quietHrv(start, end))
