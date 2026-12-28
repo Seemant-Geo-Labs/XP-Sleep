@@ -82,9 +82,7 @@ data class RelativeReading(val metric: MorningMetric, val count: Int, val delta:
 fun JournalDays.morning(night: Night): MorningComparison? {
     val date = sleepDay.date(night)
     if (hasOverlap(date)) return null
-    val baseline = (1L..28L).mapNotNull { offset ->
-        day(date.minusDays(offset), ReportOptions().durationWeight).main
-    }
+    val baseline = (1L..28L).mapNotNull { offset -> day(date.minusDays(offset)).main }
     return MorningComparison.of(night, baseline, sleepDay)
 }
 

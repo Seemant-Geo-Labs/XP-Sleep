@@ -20,6 +20,22 @@ class AlarmCalendarTest {
         .changeDate(sat, 665, start, zone)
         .changeDate(mon, 465, start, zone)
 
+    @Test fun repeatPresetsRetainDatesUntilTheRuleActuallyChanges() {
+        val once = normal.copy(days = 0, enabled = false, date = mon.toEpochDay())
+        assertEquals(once, once.withRepeatDays(0))
+        assertEquals(normal, once.withRepeatDays(31))
+        val skipped = changes.copy(enabled = false, consumedDay = fri.toEpochDay(),
+            adjacentConsumedDay = fri.minusDays(1).toEpochDay(), skipDay = sat.toEpochDay(), pairedSkipDay = sun.toEpochDay())
+        assertEquals(skipped, skipped.withRepeatDays(31))
+        assertEquals(changes.copy(days = 96), skipped.withRepeatDays(96))
+        assertEquals(normal.copy(days = 0), skipped.withRepeatDays(0))
+        val shift = changes.copy(days = 127, repeat = changes.repeat.copy(firstShift = fri.toEpochDay()))
+        assertEquals(changes.copy(days = 127), shift.withRepeatDays(127))
+        assertEquals(normal.copy(days = 0), shift.withRepeatDays(0))
+        assertThrows(IllegalArgumentException::class.java) { normal.withRepeatDays(-1) }
+        assertThrows(IllegalArgumentException::class.java) { normal.withRepeatDays(128) }
+    }
+
     @Test fun aSkipAnExtraDayAndALaterWakeTimePreserveTheWeeklyPattern() {
         val saturdayAlarm = sat.at(665, zone)
         val mondayAlarm = mon.at(465, zone)
@@ -140,9 +156,14 @@ class AlarmCalendarTest {
         val once = Alarm(minute = 465).prepared(morning)
         val alarms = listOf(changed, once)
         val pair = alarms.map { Due(it, due) }
+        assertEquals(465, once.usualMinute(fri))
         assertEquals(pair, alarms.upcoming(morning))
         assertEquals(pair, alarms.arrivals(pair.first(), due, smart = false))
         assertEquals(pair.map { AlarmSlot(it.alarm, due, false) }, alarms.weekAhead(morning).getValue(fri))
+        val delivered = alarms.afterDelivery(pair)
+        assertEquals(changed.copy(consumedDay = fri.toEpochDay()), delivered.first())
+        assertEquals(once.copy(enabled = false), delivered.last())
+        assertTrue(delivered.weekAhead(morning).getValue(fri).isEmpty())
         val prompt = due - 65 * MINUTE
         assertTrue(changed.acceptsReminder(prompt, prompt, startTracking = true))
         assertFalse(changed.acceptsReminder(prompt + 1, prompt, startTracking = true))

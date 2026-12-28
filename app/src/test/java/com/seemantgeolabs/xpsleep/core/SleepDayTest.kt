@@ -50,6 +50,30 @@ class SleepDayTest {
         assertEquals(autumn, date(90, "2026-11-01T06:30:00Z"))
     }
 
+    @Test fun aRollbackIntoYesterdayCannotReopenASleepDayAfterItsCutoff() {
+        val casey = ZoneId.of("Antarctica/Casey")
+        val friday = LocalDate.of(2010, 3, 5)
+        val thursday = friday.minusDays(1)
+        // At 02:00 on Friday the local clock returned to Thursday at 23:00.
+        val rollback = Instant.parse("2010-03-04T15:00:00Z").toEpochMilli()
+        assertEquals(friday, SleepDay().dateAt(rollback - 1, casey))
+        assertEquals(thursday, SleepDay().dateAt(rollback, casey))
+        for (minute in listOf(1, 30, 90, 119)) {
+            val rule = SleepDay(minute)
+            val cutoff = friday.at(minute, casey)
+            assertEquals(thursday, rule.dateAt(cutoff - 1, casey))
+            for (at in listOf(cutoff, rollback - 1, rollback, rollback + HOUR - 1, rollback + HOUR, cutoff + 3 * HOUR)) {
+                assertEquals(friday, rule.dateAt(at, casey))
+                assertEquals(friday.plusDays(1), rule.copy(endDate = true).dateAt(at, casey))
+            }
+        }
+        // The clock never reached Friday's 02:00 cutoff before the rollback.
+        val later = SleepDay(120)
+        assertEquals(thursday, later.dateAt(rollback, casey))
+        assertEquals(thursday, later.dateAt(rollback + 3 * HOUR - 1, casey))
+        assertEquals(friday, later.dateAt(rollback + 3 * HOUR, casey))
+    }
+
     @Test fun groupingMatchesAcrossFiltersGoalsWeekdaysAndMilestones() {
         val list = listOf(nap, first, second)
         val data = Trends(list, 500, 2, nextDay, choices)

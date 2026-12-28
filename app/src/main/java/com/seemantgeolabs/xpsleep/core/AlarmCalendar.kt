@@ -21,21 +21,23 @@ fun Alarm.usualMinute(day: LocalDate) = minute.takeIf { repeat.enabled(day, days
 
 fun Alarm.minuteOn(day: LocalDate): Int? {
     val key = day.toEpochDay()
-    if (key == skipDay || key == consumedDay || day < repeat.begin(day)) return null
+    if (key == skipDay || key == pairedSkipDay || used(day) || day < repeat.begin(day)) return null
     return if (key in repeat.exceptions) repeat.exceptions[key] else usualMinute(day)
 }
 
 fun Alarm.canChange(day: LocalDate) = kind == AlarmKind.REGULAR && days != 0 &&
-    day.toEpochDay() != consumedDay && day == repeat.begin(day) && day.toEpochDay() in calendarDays
+    !used(day) && day == repeat.begin(day) && day.toEpochDay() in calendarDays
 
 fun Alarm.withoutChange(day: LocalDate): Alarm {
     val key = day.toEpochDay()
-    return copy(skipDay = skipDay?.takeUnless { it == key }, repeat = repeat.copy(exceptions = repeat.exceptions - key))
+    val remaining = listOfNotNull(skipDay, pairedSkipDay) - key
+    return copy(skipDay = remaining.firstOrNull(), pairedSkipDay = remaining.getOrNull(1),
+        repeat = repeat.copy(exceptions = repeat.exceptions - key))
 }
 
 /** Setting the usual time removes the exception. A skip on an extra day removes that extra alarm. */
 fun Alarm.changeDate(day: LocalDate, time: Int?, at: Long, zone: ZoneId = ZoneId.systemDefault()): Alarm {
-    require(canChange(day) && day >= at.local(zone).toLocalDate()) { "Choose a date in the active schedule." }
+    require(canChange(day) && day >= firstScheduleDate(at, zone)) { "Choose a date in the active schedule." }
     require(time == null || time in 0..1439 && day.alarmAt(time, at, zone) > at) { "Choose a time in the future." }
     val clean = withoutChange(day).prepared(at, zone)
     if (time == usualMinute(day)) return clean
@@ -45,38 +47,53 @@ fun Alarm.changeDate(day: LocalDate, time: Int?, at: Long, zone: ZoneId = ZoneId
 }
 
 fun Alarm.upcomingChanges(today: LocalDate): List<LocalDate> =
-    (repeat.exceptions.keys + listOfNotNull(skipDay)).asSequence().filter { it >= today.toEpochDay() }
+    (repeat.exceptions.keys + listOfNotNull(skipDay, pairedSkipDay)).asSequence().filter { it >= today.toEpochDay() }
         .sorted().map(LocalDate::ofEpochDay).toList()
 
-data class AlarmSlot(val alarm: Alarm, val at: Long, val skipped: Boolean) {
-    fun changed(day: LocalDate) = day.toEpochDay() in alarm.repeat.exceptions
+data class AlarmSlot(val alarm: Alarm, val at: Long, val skipped: Boolean, val shiftedFrom: LocalDate? = null) {
+    fun changed(day: LocalDate) = (shiftedFrom ?: day).toEpochDay() in alarm.repeat.exceptions
 }
 
-/** Include skipped times for review, with one row per alarm even on a daylight-saving transition. */
+internal fun List<AlarmSlot>.ringCount() = asSequence().filterNot { it.skipped }
+    .distinctBy { it.alarm.id to it.at }.count()
+
+/** Group by delivery date, keeping the schedule date for skips and edits. */
 fun List<Alarm>.weekAhead(
     after: Long, zone: ZoneId = ZoneId.systemDefault(), deadlines: Map<String, Long> = emptyMap(),
 ): Map<LocalDate, List<AlarmSlot>> {
-    val first = after.local(zone).toLocalDate()
-    val enabled = filter { it.enabled }.map { if (it.days == 0 && it.date == null) it.prepared(after, zone) else it }
-    // The alarm list already shows "Due now" while the first occurrence awaits delivery.
-    val dueToday = deadlines.filterValues { it <= after && it.local(zone).toLocalDate() == first }.keys
-    return (0L..6L).associate { offset ->
+    val first = firstScheduleDate(after, zone, includeShifted = false)
+    val days = (0L..6L).associate { first.plusDays(it) to mutableListOf<AlarmSlot>() }
+    for (alarm in this) {
+        if (!alarm.enabled) continue
+        // The alarm list already shows "Due now" while the first occurrence awaits delivery.
+        val pending = deadlines[alarm.id]?.takeIf { it <= after }?.let { alarm.scheduledDay(it, zone) }
+        for (slot in alarm.slots(first, after, zone, pending)) {
+            days[slot.at.local(zone).toLocalDate()]?.add(slot)
+        }
+    }
+    return days.mapValues { (_, slots) -> slots.sortedBy { it.at } }
+}
+
+private fun Alarm.slots(first: LocalDate, after: Long, zone: ZoneId, pending: LocalDate?): List<AlarmSlot> {
+    if (fixed != null || days == 0) {
+        val ready = if (date == null) prepared(after, zone) else this
+        val at = ready.next(after, zone) ?: return emptyList()
+        val day = ready.scheduledDay(at, zone)
+        if (day == pending) return emptyList()
+        return listOf(AlarmSlot(ready, at, false, day.takeUnless { it == at.local(zone).toLocalDate() }))
+    }
+    return (-1L..6L).mapNotNull { offset ->
         val day = first.plusDays(offset)
-        val slots = enabled.mapNotNull {
-            if (day == first && it.id in dueToday) null else it.slot(day, after, zone)
-        }.sortedBy { it.at }
-        day to slots
+        if (day == pending) null else slot(day, after, zone)
     }
 }
 
 private fun Alarm.slot(day: LocalDate, after: Long, zone: ZoneId): AlarmSlot? {
-    if (fixed != null || days == 0) {
-        val at = next(after, zone) ?: return null
-        return AlarmSlot(this, at, false).takeIf { at.local(zone).toLocalDate() == day }
-    }
-    if (day < repeat.begin(day) || day.toEpochDay() == consumedDay) return null
+    if (day < repeat.begin(day) || used(day)) return null
     val active = minuteOn(day)
-    val time = active ?: copy(skipDay = null).minuteOn(day) ?: usualMinute(day) ?: return null
+    val time = active ?: undoSkip().minuteOn(day) ?: usualMinute(day) ?: return null
     val instant = day.alarmAt(time, after, zone)
-    return AlarmSlot(this, instant, active == null).takeIf { instant > after }
+    if (instant <= after) return null
+    val shifted = day.takeUnless { it == instant.local(zone).toLocalDate() }
+    return AlarmSlot(this, instant, active == null, shifted)
 }

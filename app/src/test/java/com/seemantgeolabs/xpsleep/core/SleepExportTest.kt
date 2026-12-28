@@ -61,6 +61,55 @@ class SleepExportTest {
         assertEquals(listOf(1.25, 2.25, 3.25, 4.25), session.samples.map { it.importedMotion })
     }
 
+    @Test fun aFortyEightHourExportCanReachTheFourthCalendarDateWhenTheClockMovesForward() {
+        val zone = ZoneId.of("America/New_York")
+        val at = LocalDate.of(2026, 3, 6).at(23 * 60 + 40, zone)
+        val header = "Id,Tz,From,To,Hours,23:40,23:50,00:05,23:40,00:00,03:00,23:58,00:06,Event"
+        val pulse = at + 2848 * MINUTE
+        val row = "$at,$zone,,${at + MAX_NIGHT},48,1,2,3,4,5,6,7,8,HR:$pulse:62"
+        val session = read("$header\n$row").single()
+        assertEquals(LocalDate.of(2026, 3, 9), session.night.date)
+        val times = listOf(0, 10, 25, 1440, 1460, 1580, 2838, 2846, 2880)
+        assertEquals(times.dropLast(1).map { at + it * MINUTE }, session.samples.map { it.at })
+        assertEquals(times.zipWithNext { a, b -> (b - a) * 60 }, session.samples.map { it.seconds })
+        assertEquals(8.0, session.samples.last().importedMotion)
+        assertEquals(62, session.samples.last().bpm)
+        assertTrue(session.samples.dropLast(1).all { it.bpm == null })
+    }
+
+    @Test fun aMidnightRollbackCanPutLaterMeasurementsOnThePreviousCalendarDate() {
+        val zone = ZoneId.of("America/St_Johns")
+        val at = LocalDate.of(2010, 11, 7).at(0, zone)
+        val header = "Id,Tz,From,To,Hours,00:00,23:15,23:45,00:02,01:00"
+        val session = read("$header\n$at,$zone,,${at + 3 * HOUR},3,1,2,3,4,5").single()
+        assertEquals(listOf(0, 15, 45, 62, 120).map { at + it * MINUTE }, session.samples.map { it.at })
+        assertEquals(listOf(900, 1800, 1020, 3480, 3600), session.samples.map { it.seconds })
+    }
+
+    @Test fun aMissingCalendarDateDoesNotMoveSubsequentMotionOrNoiseReadings() {
+        val zone = ZoneId.of("Pacific/Apia")
+        val at = LocalDate.of(2011, 12, 29).at(1420, zone)
+        val header = "Id,Tz,From,To,Hours,23:40,23:59,00:01,08:00,23:40,00:02"
+        val end = at + 25 * HOUR
+        val session = read("$header\n$at,$zone,,$end,25,1,2,3,4,5,6\n,,,,,6,5,4,3,2,1").single()
+        assertEquals(LocalDate.of(2012, 1, 1), session.night.date)
+        assertEquals(listOf(0, 19, 21, 500, 1440, 1462).map { at + it * MINUTE }, session.samples.map { it.at })
+        assertEquals(listOf(19, 2, 479, 940, 22, 38).map { it * 60 }, session.samples.map { it.seconds })
+        assertEquals((1..6).map(Int::toDouble), session.samples.map { it.importedMotion })
+        assertEquals((6 downTo 1).map(Int::toDouble), session.samples.map { it.importedNoise })
+    }
+
+    @Test fun subMinuteRepeatedHeadingsStayInOrderWithAHalfHourClockChange() {
+        val zone = ZoneId.of("Australia/Lord_Howe")
+        val at = LocalDate.of(2026, 4, 5).at(105, zone) + 12_345
+        val header = "Id,Tz,From,To,Hours,01:45,01:59:59,01:30,01:45,01:45:03,02:02"
+        val entry = read("$header\n$at,$zone,,${at + HOUR},1,11,12,13,14,15,16").single()
+        val seconds = listOf(0, 886, 887, 1787, 1790, 2807, 3600)
+        assertEquals(seconds.dropLast(1).map { at + it * 1000 }, entry.samples.map { it.at })
+        assertEquals(seconds.zipWithNext { a, b -> b - a }, entry.samples.map { it.seconds })
+        assertEquals((11..16).map(Int::toDouble), entry.samples.map { it.importedMotion })
+    }
+
     @Test fun readingsShareAFilterOnlyWhenThereAreOtherEventsToReview() {
         val at = start + MINUTE
         val entry = record("", "PAUSE:$at", "HR:$start:60", "REM_OTHER:$at", "HR:$at:55", "HR:$at:0")

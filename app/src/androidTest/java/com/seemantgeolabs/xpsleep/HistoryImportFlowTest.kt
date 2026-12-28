@@ -1,6 +1,7 @@
 package com.seemantgeolabs.xpsleep
 
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.core.*
@@ -54,6 +55,12 @@ class HistoryImportFlowTest : TransferFixture() {
         ui.onNodeWithText("Cancel").performClick()
         assertEquals(trial, store.session(trial.night.id))
         assertEquals(next, store.session(next.night.id))
+        perform { report(next.night.id) }
+        waitFor("Imported stages")
+        ui.onNodeWithContentDescription("Deep: 2 min, REM: 2 min").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Light ·", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("These estimates come from Sleep as Android.", substring = true).assertExists()
+        ui.onNodeWithText("Edit timeline").assertDoesNotExist()
     }
 
     @Test fun reviewAndReportExplainTheSourceAdjustmentBeforeAndAfterImport() {
@@ -120,6 +127,18 @@ class HistoryImportFlowTest : TransferFixture() {
         ui.onNodeWithText("0 new entries · 1 duplicate").assertExists()
         ui.onNodeWithText("Import").assertIsNotEnabled()
         ui.onNodeWithText("Cancel").performClick()
+        assertEquals(saved, store.session(id))
+        perform { report(id) }
+        waitFor("Imported stages")
+        ui.onNodeWithContentDescription("Deep: 30 min, Light: 30 min").performScrollTo().assertIsDisplayed()
+        tap("Imported motion")
+        waitFor("3.0")
+        ui.onNodeWithContentDescription("Imported motion: 2.0 to 3.0")
+            .performScrollTo().performTouchInput { click(Offset(width * 0.75f, height * 0.5f)) }
+        waitFor("2.0")
+        ui.activityRule.scenario.recreate()
+        waitFor("2.0")
+        ui.onNodeWithText("Imported motion").assertIsSelected()
         assertEquals(saved, store.session(id))
     }
 }

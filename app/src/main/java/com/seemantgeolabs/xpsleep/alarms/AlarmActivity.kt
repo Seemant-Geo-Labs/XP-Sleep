@@ -20,8 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -104,7 +107,7 @@ private fun RingScreen(ring: Ring, current: Timebase, exact: Boolean, book: Cloc
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 28.dp, vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
-            RingHeading(due, ring.smart, book.privacyScreen, t, age)
+            RingHeading(ring, due, book, t, age)
             if (book.snoozeFailed) Hint("Couldn’t set a snooze. This alarm is still ringing.", color = palette.error)
             Gap(6)
             RingActions(alarm, if (exact) alarm.snoozeLimit(t, due.at) else 0, respond) {
@@ -115,12 +118,23 @@ private fun RingScreen(ring: Ring, current: Timebase, exact: Boolean, book: Cloc
 }
 
 @Composable
-private fun RingHeading(due: Due, smart: Boolean, privateLabel: Boolean, t: Long, age: Long) {
+private fun RingHeading(ring: Ring, due: Due, book: ClockState, t: Long, age: Long) {
     val alarm = due.alarm
     Icon(Icons.Rounded.WbSunny, null, Modifier.size(42.dp), tint = palette.tertiary)
-    Text(timeLabel(t), style = face.displayMedium, textAlign = TextAlign.Center)
-    Text(if (privateLabel) "XP-Sleep alarm" else alarm.label, style = face.headlineMedium, textAlign = TextAlign.Center)
-    if (smart) Text("Smart wake-up · scheduled for ${scheduledTime(due.at)}")
+    Text(liveClock(t), style = face.displayMedium, textAlign = TextAlign.Center)
+    Text(if (book.privacyScreen) "XP-Sleep alarm" else alarm.label, style = face.headlineMedium, textAlign = TextAlign.Center)
+    val timing = when {
+        book.privacyScreen -> if (ring.smart) AlarmService.SMART_NOTICE else null
+        ring.smart -> "Smart wake-up · scheduled for ${scheduledTime(due.at)}"
+        ring.started - ring.due.at >= MINUTE -> "Scheduled for ${wakeTime(due.at)}"
+        else -> null
+    }
+    if (timing != null) Text(timing, textAlign = TextAlign.Center)
+    val waiting = book.ringing.size - 1
+    if (waiting > 0) {
+        Text("${quantity(waiting, "more alarm")} waiting", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = face.titleMedium, color = palette.tertiary, textAlign = TextAlign.Center)
+    }
     val untilSound = alarm.delaySound - age
     if (untilSound > 0) Hint("Sound starts in ${alarmSeconds(((untilSound + 999) / 1000).toInt())}")
 }

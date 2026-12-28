@@ -39,17 +39,7 @@ data class GoalDay(val date: LocalDate, val changeSec: Long?, val conflict: Bool
 
 /** Positive values mean longer sleep or an earlier bedtime. Missing evidence contributes nothing. */
 class GoalProgress(val goal: SleepGoal, history: List<Night>, today: LocalDate, sleepDay: SleepDay = SleepDay()) {
-    init { goal.checked(); sleepDay.checked() }
-    private val overlaps = if (goal.metric == GoalMetric.DURATION) overlappingIds(history) else emptySet()
-    private val byDate = history.asSequence()
-        .filter { it.eligible }
-        .filter { sleepDay.date(it) in goal.from..minOf(goal.until, today) }
-        .groupBy(sleepDay::date)
-    val days = List(goal.days) { index ->
-        val date = goal.from.plusDays(index.toLong())
-        val entries = byDate[date].orEmpty()
-        if (goal.metric == GoalMetric.BEDTIME) bedtime(date, entries) else duration(date, entries)
-    }
+    val days = goal.checked().progress(history, today, sleepDay)
     val elapsedDays = days.count { it.date <= today }
     val conflicts = days.count { it.conflict }
     private val deltas = days.mapNotNull { it.changeSec }
@@ -66,15 +56,22 @@ class GoalProgress(val goal: SleepGoal, history: List<Night>, today: LocalDate, 
         else -> GoalState.SHORT
     }
 
-    private fun bedtime(date: LocalDate, entries: List<Night>): GoalDay {
-        val main = entries.filterNot { it.nap }.maxByOrNull { it.sleepSec }
-        val delta = main?.let { ((goal.target - it.bedMinute + 720).mod(1440) - 720) * 60L }
-        return GoalDay(date, delta)
+    /** A nap never contributes to a bedtime challenge, even when it overlaps a main sleep. */
+    private fun SleepGoal.progress(history: List<Night>, today: LocalDate, sleepDay: SleepDay): List<GoalDay> {
+        val journal = JournalDays(if (metric == GoalMetric.BEDTIME) history.filterNot { it.nap } else history, sleepDay)
+        return List(days) { index ->
+            val date = from.plusDays(index.toLong())
+            when {
+                date > today -> GoalDay(date, null)
+                journal.hasOverlap(date) -> GoalDay(date, null, conflict = true)
+                else -> GoalDay(date, change(journal.day(date)))
+            }
+        }
     }
 
-    private fun duration(date: LocalDate, entries: List<Night>): GoalDay {
-        if (entries.isEmpty()) return GoalDay(date, null)
-        if (entries.any { it.id in overlaps }) return GoalDay(date, null, conflict = true)
-        return GoalDay(date, entries.sumOf { it.sleepSec.toLong() } - goal.target * 60L)
+    private fun SleepGoal.change(day: DayTotal): Long? = when {
+        day.nights.isEmpty() -> null
+        metric == GoalMetric.DURATION -> day.nights.sumOf { it.sleepSec.toLong() } - target * 60L
+        else -> ((target - requireNotNull(day.main).bedMinute + 720).mod(1440) - 720) * 60L
     }
 }

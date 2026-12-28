@@ -63,11 +63,11 @@ fun AwakeOptions(vm: SleepModel, rules: AwakeSettings) {
 }
 
 @Composable
-fun AwakeSelector(session: Session, use: (IntRange) -> Unit) {
+fun AwakeSelector(session: Session, revision: List<Byte>, use: (IntRange) -> Unit) {
     val samples = session.samples
     val periods = remember(samples) { samples.awakePeriods() }
     if (periods.isEmpty()) return
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+    var selected by rememberReview(revision, 0)
     val index = selected.coerceIn(periods.indices)
     val current = periods[index]
     val n = session.night

@@ -8,35 +8,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
-import java.time.LocalDate
 
 @Composable
 fun RoutineDays(vm: SleepModel, p: Preferences) {
     val schedule = p.schedule
     val at = tick(MINUTE)
-    val next = schedule.next(at, p.bedtime)
-    val label = next.local().format(stamp("EEE, MMM d"))
-    val summary = "${dayLabel(schedule.days)} · Next $label at ${scheduledTime(next)}"
+    val zone = LocalZone.current
+    val next = schedule.nextBedtime(at, p.bedtime, zone)
+    val label = next.at.local(zone).format(stamp("EEE, MMM d"))
+    val summary = "${dayLabel(schedule.days)} · Next $label at ${scheduledTime(next.at)}"
+    fun changeDays(days: Int) {
+        if (days == schedule.days) return
+        if (days == 0) vm.show("Keep one bedtime or turn reminders and automatic tracking off.")
+        else vm.settings { it.copy(schedule = it.schedule.withSkip(null).copy(days = days)) }
+    }
     Fold(Icons.Rounded.CalendarMonth, "Bedtime schedule", summary) {
         Hint("Select the days you go to bed. These days apply to reminders and automatic tracking.")
-        Choices(listOf(31, 96, 127), schedule.days, ::dayLabel) { days ->
-            vm.settings { it.copy(schedule = it.schedule.copy(days = days, skipDay = null)) }
-        }
-        Weekdays(schedule.days) { days ->
-            if (days == 0) vm.show("Keep one bedtime or turn reminders and automatic tracking off.")
-            else vm.settings { it.copy(schedule = it.schedule.copy(days = days, skipDay = null)) }
-        }
+        Choices(listOf(31, 96, 127), schedule.days, ::dayLabel, ::changeDays)
+        Weekdays(schedule.days, ::changeDays)
         AlternateBedtime(vm, schedule)
-        val skipped = schedule.skipDay?.let(LocalDate::ofEpochDay)
-        val canUndo = skipped != null && schedule.copy(skipDay = null).minute(skipped, p.bedtime)?.let {
-            skipped.at(it) > at
-        } == true
+        val skipped = schedule.pendingSkips(at, p.bedtime, zone)
+        val canUndo = skipped.isNotEmpty()
         val action = if (canUndo) "Undo skip" else "Skip $label"
-        if (canUndo) Hint("Routine paused for ${skipped?.format(stamp("EEEE, MMM d"))}.")
+        if (canUndo) Hint("Routine paused for ${skipped.joinToString(" and ") { it.format(stamp("EEEE, MMM d")) }}.")
         Gap()
         Secondary(action, Icons.Rounded.EventBusy, Modifier.fillMaxWidth()) {
-            val skip = if (canUndo) null else next.local().toLocalDate().toEpochDay()
-            vm.settings { it.copy(schedule = it.schedule.copy(skipDay = skip)) }
+            vm.settings {
+                require(it.schedule == schedule && it.bedtime == p.bedtime) {
+                    "Your bedtime changed. Check the schedule and try again."
+                }
+                it.copy(schedule = schedule.withSkip(if (canUndo) null else next))
+            }
         }
         Gap()
         Hint("Skipping bedtime leaves wake-up alarms and their own reminders on.")

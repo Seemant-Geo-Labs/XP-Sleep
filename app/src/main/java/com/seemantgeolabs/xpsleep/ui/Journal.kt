@@ -23,7 +23,6 @@ import com.seemantgeolabs.xpsleep.data.LoadedEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.ZoneId
 
 @Composable
 fun JournalScreen(vm: SleepModel, history: List<Night>) {
@@ -220,11 +219,11 @@ fun LoadSession(
 fun EntryEditor(vm: SleepModel, id: String?) {
     val prefs = LocalPrefs.current
     if (id == null) {
-        val blank = remember {
+        val blank = rememberSaveable(saver = nightSaver) {
             val end = now() / MINUTE * MINUTE
-            Session(Night(end - prefs.goalMin * MINUTE, end, goalMin = prefs.goalMin))
+            Night(end - prefs.goalMin * MINUTE, end, goalMin = prefs.goalMin)
         }
-        EditForm(vm, blank, false)
+        EditForm(vm, Session(blank), false)
     } else LoadSession(vm, id) { entry, version ->
         val original = rememberSaveable(id) { version }
         if (original.contentEquals(version)) EditForm(vm, entry, true)
@@ -327,36 +326,4 @@ fun OverlapHint(n: Night, history: List<Night>) {
     val range = "${timeLabel(other.start, other.zoneId)} – ${timeLabel(other.end, other.zoneId)}"
     Gap()
     Banner("Overlaps $date, $range. Trends skip the affected days until you correct the times or exclude a duplicate.", warn = true)
-}
-
-@Composable
-private fun EntryTimes(n: Night, editable: Boolean, update: (Night) -> Unit) {
-    val zone = n.zoneId
-    if (zone != ZoneId.systemDefault()) Hint("Times in ${zone.id.replace('_', ' ')}")
-    if (editable) {
-        EntryTime("Start", n.start, zone) { update(n.copy(start = it)) }
-        EntryTime("End", n.end, zone) { update(n.copy(end = it)) }
-    } else {
-        val date = stamp("MMM d, yyyy")
-        StatLine("Start", "${n.start.local(zone).format(date)} · ${timeLabel(n.start, zone)}")
-        StatLine("End", "${n.end.local(zone).format(date)} · ${timeLabel(n.end, zone)}")
-        if (n.source != Source.TIMER) Hint("The original times preserve this entry’s readings and estimates.")
-    }
-}
-
-@Composable
-private fun EntryTime(name: String, time: Long, zone: ZoneId, update: (Long) -> Unit) {
-    val context = LocalContext.current
-    val use24 = Local24.current
-    val local = time.local(zone)
-    val minute = local.toLocalTime().minutes()
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(name, Modifier.align(Alignment.CenterVertically).padding(end = 8.dp), style = face.titleMedium)
-        TextButton({ context.pickDate(local.toLocalDate()) { if (it != local.toLocalDate()) update(it.at(minute, zone)) } }) {
-            Text(local.format(stamp("MMM d, yyyy")), style = face.titleSmall)
-        }
-        TextButton({ context.pickTime(minute, use24) { if (it != minute) update(local.toLocalDate().at(it, zone)) } }) {
-            Text(clockLabel(minute), style = face.titleSmall)
-        }
-    }
 }

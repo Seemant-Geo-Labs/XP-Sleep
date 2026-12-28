@@ -35,22 +35,27 @@ fun Alarm.repeatLabel() = when {
 @Composable
 fun Schedule(a: Alarm, change: (Alarm) -> Unit) {
     val rotating = a.repeat.firstShift != null
-    fun days(value: Int) = change(a.copy(days = value, skipDay = null, date = null, consumedDay = null, enabled = true,
-        repeat = if (value == 0) RepeatRule() else a.repeat.copy(firstShift = null)))
+    fun days(value: Int) {
+        val updated = a.withRepeatDays(value)
+        if (updated != a) change(updated)
+    }
+    fun edit(rule: RepeatRule, base: () -> Alarm) {
+        if (rule != a.repeat) change(base().copy(repeat = rule))
+    }
     Section("Repeat")
     Choices(listOf(0, 31, 96, 127, -1), if (rotating) -1 else a.days, { if (it == -1) "Shift cycle" else dayLabel(it) }) {
         if (it != -1) days(it)
-        else if (!rotating) change(a.copy(days = 127, date = null, consumedDay = null, skipDay = null, enabled = true,
+        else if (!rotating) change(a.restarted().copy(days = 127, date = null,
             repeat = a.repeat.copy(firstShift = LocalDate.now().toEpochDay(), weeks = AlarmWeeks.EVERY, firstWeek = null)))
     }
-    if (rotating) ShiftCycle(a.repeat) { change(a.copy(repeat = it, enabled = true, skipDay = null, consumedDay = null)) }
+    if (rotating) ShiftCycle(a.repeat) { edit(it, a::restarted) }
     else {
         Weekdays(a.days, ::days)
-        if (a.days != 0) WeekInterval(a.repeat) { change(a.copy(repeat = it, enabled = true, skipDay = null)) }
+        if (a.days != 0) WeekInterval(a.repeat) { edit(it) { a.undoSkip().copy(enabled = true) } }
     }
     if (a.days == 0) SpecificDate(a, change)
     else {
-        PauseUntil(a.repeat) { change(a.copy(repeat = it, skipDay = null)) }
+        PauseUntil(a.repeat) { edit(it, a::undoSkip) }
         DateChanges(a, change)
     }
 }
@@ -112,7 +117,9 @@ private fun SpecificDate(a: Alarm, change: (Alarm) -> Unit) {
     val context = LocalContext.current
     val date = a.date?.let(LocalDate::ofEpochDay)
     ListRow(Icons.Rounded.Event, date?.format(stamp("EEEE, MMM d")) ?: "Next occurrence", "Choose a specific date") {
-        context.pickDate(date ?: LocalDate.now()) { change(a.copy(date = it.toEpochDay(), enabled = true)) }
+        context.pickDate(date ?: LocalDate.now()) {
+            if (it != date) change(a.copy(date = it.toEpochDay(), enabled = true))
+        }
     }
     if (date != null) TextButton({ change(a.copy(date = null, enabled = true)) }) { Text("Use next occurrence") }
 }

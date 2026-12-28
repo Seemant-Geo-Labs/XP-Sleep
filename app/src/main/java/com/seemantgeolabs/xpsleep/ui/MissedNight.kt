@@ -92,8 +92,9 @@ private fun FindTimes(vm: SleepModel, history: List<Night>, select: (ScreenGap) 
     else {
         Hint("Tap a period to fill in the times. Brief screen checks count toward minutes awake. You can change all three values.")
         for (gap in matches) {
-            val start = gap.start.local().format(stamp("EEE, MMM d"))
-            val title = "$start · ${timeLabel(gap.start)} – ${timeLabel(gap.end)}"
+            val zone = LocalZone.current
+            val start = gap.start.local(zone).format(stamp("EEE, MMM d"))
+            val title = "$start · ${timeLabel(gap.start, zone)} – ${timeLabel(gap.end, zone)}"
             val detail = "${minutesText(gap.offMin)} screen off · ${minutesText(gap.awakeMin)} screen on"
             ListRow(Icons.Rounded.Bedtime, title, detail) {
                 select(gap)

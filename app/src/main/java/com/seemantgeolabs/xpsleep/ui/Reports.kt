@@ -30,7 +30,7 @@ fun DetailScreen(vm: SleepModel, id: String) = LoadSession(vm, id) { session, ve
     }
     Body {
         ReportHeading(night)
-        if (night.source == Source.TIMER) TimerSummary(vm, session)
+        if (night.source == Source.TIMER) TimerSummary(vm, session, version)
         if (session.events.any { it.type == EventType.CLOCK }) {
             Gap()
             Hint("Your phone clock changed. This report keeps the starting clock and time zone so the duration stays accurate.")
@@ -144,35 +144,37 @@ private fun ReportHeading(night: Night) {
 }
 
 @Composable
-private fun TimerSummary(vm: SleepModel, session: Session) {
+private fun TimerSummary(vm: SleepModel, session: Session, version: ByteArray) {
     val n = session.night
     val paused = remember(session) { session.pausedSeconds() }
-    var editing by rememberSaveable { mutableStateOf(false) }
+    val reviewed = remember(version) { version.toList() }
+    var draft by rememberReview<List<Byte>, Int?>(reviewed, null)
     Gap()
     if (paused > 0) StatLine("Paused", secondsText(paused))
     if (n.pendingTimer) Hint("No sensors were active. Confirm your sleep time to include this entry in trends.")
     Gap()
-    Secondary(if (n.pendingTimer) "Confirm sleep time" else "Adjust sleep time", Icons.Rounded.Timer) { editing = true }
-    if (!editing) return
-    var awake by rememberSaveable { mutableIntStateOf((if (n.pendingTimer) paused else n.totalSec - n.sleepSec) / 60) }
-    AlertDialog(onDismissRequest = { editing = false }, title = { Text("How long were you awake?") },
+    Secondary(if (n.pendingTimer) "Confirm sleep time" else "Adjust sleep time", Icons.Rounded.Timer) {
+        draft = if (n.pendingTimer) paused / 60 else n.awakeMinutes
+    }
+    val awake = draft ?: return
+    AlertDialog(onDismissRequest = { draft = null }, title = { Text("How long were you awake?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Hint("Include the time it took to fall asleep, pauses and any time awake during the night.")
                 StatLine("Time in bed", secondsText(n.totalSec))
-                if (n.totalSec >= 60) AwakeMinutes(awake, n.totalSec / 60) { awake = it }
+                if (n.totalSec >= 60) AwakeMinutes(awake, n.totalSec / 60) { draft = it }
                 StatLine("Sleep time", secondsText(n.totalSec - awake * 60), palette.primary)
                 if (!n.pendingTimer) TextButton({
                     vm.save(session.withTimerEstimate(null), session, exit = false)
-                    editing = false
+                    draft = null
                 }) { Text("Remove sleep time") }
             }
         },
         confirmButton = { Button({
             vm.save(session.withTimerEstimate(awake), session, exit = false)
-            editing = false
+            draft = null
         }) { Text("Confirm") } },
-        dismissButton = { TextButton({ editing = false }) { Text("Cancel") } })
+        dismissButton = { TextButton({ draft = null }) { Text("Cancel") } })
 }
 
 @Composable

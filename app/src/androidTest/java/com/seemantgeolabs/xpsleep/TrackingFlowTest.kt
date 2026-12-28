@@ -158,6 +158,27 @@ class TrackingFlowTest : TrackingFixture() {
         assertTrue(clock.book.autoTrack)
     }
 
+    @Test fun confirmingTheSameBedtimeDaysKeepsBothSkippedDatesAfterReopening() {
+        val tomorrow = LocalDate.now().plusDays(1).toEpochDay()
+        val skipped = BedSchedule(skipDay = tomorrow, pairedSkipDay = tomorrow + 1)
+        clock.setBedtime(store.configure { it.copy(schedule = skipped) })
+        shortcut("bedtime")
+        waitFor("Bedtime schedule")
+        tap("Bedtime schedule")
+        waitFor("Undo skip")
+        tap("Every day")
+        tap("Second bedtime")
+        ui.waitUntil(5000) { clock.book.schedule.alternateDays == 96 }
+        val expected = skipped.copy(alternateDays = 96)
+        assertEquals(expected, clock.book.schedule)
+        ui.activityRule.scenario.recreate()
+        waitFor("Undo skip")
+        assertEquals(expected, store.open().prefs.schedule)
+        tap("Weekdays")
+        ui.waitUntil(5000) { clock.book.schedule.days == 31 }
+        assertEquals(BedSchedule(days = 31, alternateDays = 96), clock.book.schedule)
+    }
+
     @Test fun scheduledTrackingNeverReopensOptionalSensorsAndIgnoresDuplicateStarts() {
         val scheduled = now() / MINUTE * MINUTE
         val before = store.configure {

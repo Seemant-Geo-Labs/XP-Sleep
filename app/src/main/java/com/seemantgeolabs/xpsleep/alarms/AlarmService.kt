@@ -26,6 +26,7 @@ fun Context.vibrator(): Vibrator = if (Build.VERSION.SDK_INT >= 31)
 
 class AlarmService : Service() {
     companion object {
+        internal const val SMART_NOTICE = "Smart wake-up · activity detected"
         private const val SNOOZE = "snooze"
         private const val DISMISS = "dismiss"
         private val current = MutableStateFlow<Ring?>(null)
@@ -129,7 +130,7 @@ class AlarmService : Service() {
         val alarm = due.alarm
         fun action(name: String) = PendingIntent.getService(this, name.hashCode(), response(this, ring, name), PI_FLAGS)
         val label = when {
-            ring.smart -> "Smart wake-up · activity detected"
+            ring.smart -> SMART_NOTICE
             alarm.challenge != Challenge.NONE -> "Tap to complete the wake-up task"
             else -> "Time to wake up"
         }

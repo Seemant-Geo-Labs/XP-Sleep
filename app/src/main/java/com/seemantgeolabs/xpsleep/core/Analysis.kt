@@ -119,7 +119,7 @@ data class DayTotal(
     val date: LocalDate, val minutes: Int, val naps: Int, val nights: List<Night>, val durationWeight: Int,
     val timing: TimingComparison? = null,
 ) {
-    val main = nights.filterNot { it.nap }.maxByOrNull { it.sleepSec }
+    val main = nights.mainSleep()
 }
 
 class Trends(index: JournalDays, val goal: Int, val days: Int, val until: LocalDate,

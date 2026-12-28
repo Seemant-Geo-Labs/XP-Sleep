@@ -33,6 +33,50 @@ class AlarmCalendarFlowTest : TrackingFixture() {
         ui.onNode(hasText("This is ISO week", substring = true)).assertExists()
     }
 
+    @Test fun confirmingOnceKeepsTheChosenDateInsteadOfMovingTheAlarmToTomorrow() {
+        val day = LocalDate.now().plusDays(9)
+        val alarm = Alarm(title = "Train", date = day.toEpochDay(), minute = 485, smartMin = 0)
+        val row = "Train · ${day.format(stamp("EEE, MMM d"))}"
+        clock.schedule(alarm)
+        shortcut("alarms")
+        waitFor(row)
+        tap(row)
+        waitFor("Use next occurrence")
+        tap("Once")
+        ui.onNodeWithText("Use next occurrence").assertExists()
+        ui.activityRule.scenario.recreate()
+        waitFor("Use next occurrence")
+        ui.onNodeWithText("Save alarm").performClick()
+        waitFor(row)
+        awaitSchedule(alarm, day.at(alarm.minute))
+    }
+
+    @Test fun reviewingTheSameClockAndRepeatKeepsTheDismissedDayAndBothSkippedDates() {
+        val today = LocalDate.now()
+        val key = today.toEpochDay()
+        val alarm = Alarm(title = "No repeat", days = 127, minute = 485, smartMin = 0,
+            consumedDay = key, adjacentConsumedDay = key - 1, skipDay = key + 1, pairedSkipDay = key + 2)
+        val deadline = today.plusDays(3).at(alarm.minute)
+        clock.schedule(alarm)
+        shortcut("alarms")
+        val row = "No repeat · Every day"
+        waitFor(row)
+        tap(row)
+        ui.onNodeWithContentDescription("Change time").performScrollTo().performClick()
+        chooseTime(8, 5)
+        tap("Every day")
+        tap("Which weeks")
+        ui.onNode(hasText("Every week") and isSelectable()).performScrollTo().performClick()
+        ui.activityRule.scenario.recreate()
+        waitFor("Save alarm")
+        ui.onNodeWithText("Save alarm").performClick()
+        waitFor(row)
+        awaitSchedule(alarm, deadline)
+        waitFor("Undo skip")
+        tap("Undo skip")
+        awaitSchedule(alarm.undoSkip(), today.plusDays(1).at(alarm.minute))
+    }
+
     @Test fun rotatingWeeksAreSavedAndSwitchingToShiftWorkClearsTheWeeklyRule() {
         val today = LocalDate.now()
         shortcut("add_alarm")

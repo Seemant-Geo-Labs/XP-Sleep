@@ -145,7 +145,7 @@ private fun dateRange(goal: SleepGoal) = "${goal.from.format(stamp("MMM d, yyyy"
 @Composable
 private fun GoalRules(goal: SleepGoal) {
     SleepDayCaption(LocalPrefs.current.reports.sleepDay)
-    val rule = if (goal.metric == GoalMetric.BEDTIME) "Bedtime uses your longest night on each sleep day. Naps don’t count."
+    val rule = if (goal.metric == GoalMetric.BEDTIME) "Bedtime uses your longest night. Naps and days with overlapping nights don’t count."
         else "Daily totals include naps. Days with overlapping entries stay out of the average."
     Hint("Meet your target on average across at least ${goal.required} of ${goal.days} days. $rule")
     Gap(6)
@@ -154,7 +154,7 @@ private fun GoalRules(goal: SleepGoal) {
 
 private fun GoalProgress.heading() = when (state) {
     GoalState.UPCOMING -> "Starts ${goal.from.format(stamp("MMM d"))}"
-    GoalState.WAITING -> "Waiting for your first entry"
+    GoalState.WAITING -> if (conflicts > 0) "Check overlapping entries" else "Waiting for your first entry"
     GoalState.ACTIVE -> "Day $elapsedDays of ${goal.days}"
     GoalState.REACHED -> "You reached your target"
     GoalState.SHORT -> "Below target"

@@ -6,6 +6,10 @@ import java.time.LocalDate
 internal val Night.enoughData get() = totalSec >= 60 && unknownSec <= totalSec / 2 && hasSleepEstimate
 val Night.eligible get() = !excluded && enoughData
 
+/** Break ties by wake time so reordering the same journal cannot change a day's readings. */
+private val mainOrder = compareBy<Night> { it.sleepSec }.thenBy { it.end }
+internal fun List<Night>.mainSleep() = asSequence().filterNot { it.nap }.maxWithOrNull(mainOrder)
+
 /** Adjacent splits share a boundary, never a second of sleep. */
 fun Night.overlaps(other: Night) = id != other.id && start < other.end && end > other.start
 
@@ -41,12 +45,12 @@ class JournalDays(history: List<Night>, val sleepDay: SleepDay = SleepDay()) {
     fun matches(date: LocalDate, tag: String?): Boolean = tag == null ||
         entries[date].orEmpty().any { entry -> entry.tags.any { it.equals(tag, ignoreCase = true) } }
 
-    fun day(date: LocalDate, weight: Int, tag: String? = null): DayTotal {
+    fun day(date: LocalDate, weight: Int = ReportOptions().durationWeight, tag: String? = null): DayTotal {
         val selected = if (hasOverlap(date) || !matches(date, tag)) emptyList() else entries[date].orEmpty()
         val minutes = (selected.sumOf { n -> n.sleepSec.toLong() } / 60).toInt()
         return DayTotal(date, minutes, selected.count { it.nap }, selected, weight)
     }
 
     fun through(date: LocalDate) = entries.keys.asSequence().filter { it <= date && !hasOverlap(it) }
-        .sorted().map { day(it, ReportOptions().durationWeight) }.toList()
+        .sorted().map { day(it) }.toList()
 }

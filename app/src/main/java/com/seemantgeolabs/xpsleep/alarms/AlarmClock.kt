@@ -343,9 +343,8 @@ class AlarmClock internal constructor(
 
     private fun deliver(ring: Ring) {
         val concurrent = book.alarms.arrivals(ring.due, ring.started, ring.smart, deadlines = book.deadlines)
-        val deadlines = concurrent.associate { it.alarm.id to it.at }
         val state = recovered()
-        val after = state.alarms.mapNotNull { if (it.id in deadlines) it.consumed(deadlines.getValue(it.id)) else it }
+        val after = state.alarms.afterDelivery(concurrent)
         val rings = concurrent.map { if (it == ring.due) ring else Ring(it, ring.started, clock = ring.clock) }
         arm(state.copy(alarms = after, ringing = state.ringing.enqueue(rings)), ring.started, Replan.RESET)
     }

@@ -2,6 +2,7 @@ package com.seemantgeolabs.xpsleep
 
 import android.media.AudioManager
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,6 +13,7 @@ import com.seemantgeolabs.xpsleep.alarms.AlarmService
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.platform.RING_ID
 import com.seemantgeolabs.xpsleep.platform.timebase
+import com.seemantgeolabs.xpsleep.ui.timeText
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -37,8 +39,19 @@ class AlarmTaskFlowTest : TrackingFixture() {
         clock.schedule(wake)
         assertTrue(clock.fire(wake.id, due, smart = true))
         ui.waitUntil(10_000) { AlarmService.active.value?.due?.alarm == wake }
-        waitFor(if (clock.book.privacyScreen) "XP-Sleep alarm" else "Nap")
-        ui.onNodeWithText("Smart wake-up · scheduled for ", substring = true).assertExists()
+        checkSmartScreen(due)
+    }
+
+    private fun checkSmartScreen(due: Long) {
+        val hidden = clock.book.privacyScreen
+        waitFor(if (hidden) "XP-Sleep alarm" else "Nap")
+        val use24 = clock.book.use24h ?: android.text.format.DateFormat.is24HourFormat(context)
+        if (hidden) {
+            ui.onNodeWithText("Smart wake-up · activity detected").assertExists()
+            ui.onNodeWithText("scheduled for", substring = true, ignoreCase = true).assertDoesNotExist()
+        } else ui.onNodeWithText("Smart wake-up · scheduled for ${due.local().timeText(use24)}").assertExists()
+        val flags = ui.runOnIdle { alarmScreen().window.attributes.flags }
+        assertEquals(hidden, flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 
     private fun stop() {
@@ -56,6 +69,35 @@ class AlarmTaskFlowTest : TrackingFixture() {
         waitFor("Dismiss alarm")
         tap("Dismiss alarm")
         stop()
+    }
+
+    @Test fun theLockScreenCountsWaitingAlarmsAndKeepsTheirLabelsPrivate() {
+        clock.setBedtime(Preferences(privacyScreen = true))
+        ring(Alarm(tone = Tone.SILENT))
+        val original = clock.book.ringing.single()
+        clock.setBedtime(Preferences(use24h = true))
+        checkSmartScreen(original.due.at)
+        clock.setBedtime(Preferences(privacyScreen = true))
+        checkSmartScreen(original.due.at)
+        assertEquals(original, clock.book.ringing.single())
+        val deadline = now() + 5000
+        val goal = Alarm(kind = AlarmKind.GOAL, fixed = deadline, tone = Tone.SILENT, title = "Private label")
+        val next = goal.copy(id = newId(), kind = AlarmKind.NAP)
+        clock.schedule(goal)
+        clock.schedule(next)
+        waitFor("2 more alarms waiting")
+        ui.onNodeWithText(goal.title).assertDoesNotExist()
+        assertEquals(listOf(goal, next), clock.book.ringing.drop(1).map { it.due.alarm })
+        tap("Dismiss alarm")
+        waitFor("1 more alarm waiting")
+        ui.waitUntil(10_000) { AlarmService.active.value?.due?.alarm == goal }
+        ui.onNodeWithText("XP-Sleep alarm").assertExists()
+        ui.onNodeWithText(goal.title).assertDoesNotExist()
+        ui.onNodeWithText("scheduled for", substring = true, ignoreCase = true).assertDoesNotExist()
+        tap("Dismiss alarm")
+        ui.waitUntil(10_000) { AlarmService.active.value?.due?.alarm == next }
+        ui.onNodeWithText("alarm waiting", substring = true).assertDoesNotExist()
+        dismiss()
     }
 
     @Test fun hardMathRequiresTheRightSumAndHoldRequiresALongPress() {

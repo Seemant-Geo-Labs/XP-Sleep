@@ -11,27 +11,42 @@ data class BedSchedule(
     val alternateDays: Int = 0,
     val alternateMinute: Int = 1380,
     val skipDay: Long? = null,
+    val pairedSkipDay: Long? = null,
 ) {
     fun checked() {
         require(days in 1..127 && alternateDays in 0..127 && alternateMinute in 0..1439)
-        skipDay.checkDay()
+        checkSkippedDays(skipDay, pairedSkipDay)
     }
 
     fun minute(day: LocalDate, usual: Int): Int? {
         val bit = 1 shl day.dayOfWeek.ordinal
-        if (days and bit == 0 || day.toEpochDay() == skipDay) return null
+        if (days and bit == 0 || day.toEpochDay() == skipDay || day.toEpochDay() == pairedSkipDay) return null
         return if (alternateDays and bit != 0) alternateMinute else usual
     }
 
     fun next(after: Long, usual: Int, lead: Int = 0, zone: ZoneId = ZoneId.systemDefault()): Long {
-        checked()
         require(lead in 0..180)
-        val begin = after + lead * MINUTE
-        val today = begin.local(zone).toLocalDate()
+        return nextBedtime(after + lead * MINUTE, usual, zone).at - lead * MINUTE
+    }
+
+    internal fun nextBedtime(after: Long, usual: Int, zone: ZoneId): CalendarTime {
+        checked()
+        val today = after.local(zone).toLocalDate()
         // A weekly schedule may have one enabled day and one skipped occurrence.
-        return (0L..14L).asSequence().map { today.plusDays(it) }.mapNotNull { date ->
+        return requireNotNull(today.firstAfter(after, -1L..14L) { date ->
             minute(date, usual)?.let { date.at(it, zone) }
-        }.first { it > begin } - lead * MINUTE
+        })
+    }
+
+    internal fun withSkip(next: CalendarTime?) =
+        copy(skipDay = next?.day?.toEpochDay(), pairedSkipDay = next?.pairedDay?.toEpochDay())
+
+    internal fun pendingSkips(at: Long, usual: Int, zone: ZoneId): List<LocalDate> {
+        if (skipDay == null) return emptyList()
+        val original = withSkip(null)
+        return listOfNotNull(skipDay, pairedSkipDay).map(LocalDate::ofEpochDay).filter { day ->
+            original.minute(day, usual)?.let { day.at(it, zone) > at } == true
+        }
     }
 }
 

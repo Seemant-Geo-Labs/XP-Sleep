@@ -146,7 +146,7 @@ private fun sceneCaption(run: Running?, at: Long) = when {
     run.resumeAt != null -> "Resumes in ${elapsed(run.resumeAt - at)}"
     run.paused -> "Tracking paused"
     run.delayUntil > at -> "Settling in · ${elapsed(run.delayUntil - at)}"
-    run.napMin > 0 -> "Nap · ${timeLabel(at + run.clockShift)}"
+    run.napMin > 0 -> "Nap · ${scheduledTime(at + run.clockShift)}"
     else -> "Since ${timeLabel(run.start, java.time.ZoneId.of(run.zone))}"
 }
 
@@ -210,7 +210,7 @@ private fun RowScope.AlarmItem(vm: SleepModel, clock: ClockState, now: Long, com
 
 @Composable
 private fun PendingBedtime(vm: SleepModel, waiting: BedtimeWindow) {
-    val time = timeLabel(vm.context.timebase().at(waiting.closesAt))
+    val time = scheduledTime(vm.context.timebase().at(waiting.closesAt))
     Banner("Waiting for ${waiting.minutes} min with the screen off. Auto-start expires at $time.",
         Icons.Rounded.HourglassTop, action = "Skip tonight") { TrackingService.skipWait(vm.context, waiting.id) }
     Gap()
@@ -423,7 +423,7 @@ private fun TrackingPlan(run: Running, clock: ClockState) {
     if (next != null) AlarmSignal(next.alarm)
     if (countdown != null && next != null) CountdownDetails(run, countdown, next)
     if (run.clockShift != 0L) Hint("The phone clock changed. Elapsed time and your recorded timeline stay continuous.")
-    run.prefs.endRule.deadline(run)?.let { StatLine("Automatic finish", timeLabel(it + run.clockShift)) }
+    run.prefs.endRule.deadline(run)?.let { StatLine("Automatic finish", scheduledTime(it + run.clockShift)) }
     if (run.powerNap && run.needsSensors) PowerNapHint(run, clock)
 }
 

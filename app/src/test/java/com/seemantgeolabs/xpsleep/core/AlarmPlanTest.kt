@@ -143,4 +143,40 @@ class AlarmPlanTest {
         assertEquals(listOf(due, Due(nap, at)), alarms.arrivals(due, at - 1, false, zone))
         assertEquals(listOf(due), alarms.arrivals(due, at - 1, true, zone))
     }
+
+    @Test fun aLateBroadcastCoversBothDatesOfTheSameAlarmAcrossMidnight() {
+        val before = date.at(23 * 60 + 55, zone)
+        val tomorrow = date.plusDays(1)
+        val first = weekly.copy(minute = 1435).changeDate(tomorrow, 5, before - HOUR, zone)
+        val second = before + DELIVERY_GRACE
+        val timer = nap.copy(fixed = second)
+        val alarms = listOf(first, timer)
+        val due = Due(first, before)
+        val pending = alarms.plan(emptyList(), null, before - 1, zone)
+        assertEquals(due, pending.next)
+        val earlier = alarms.arrivals(due, second - 1, false, zone, pending.deadlines)
+        assertEquals(listOf(due), earlier)
+        val delivered = alarms.arrivals(due, second, false, zone, pending.deadlines)
+        assertEquals(listOf(before, second, second), delivered.map { it.at })
+        assertEquals(listOf(first.id, first.id, timer.id), delivered.map { it.alarm.id })
+        val afterFirst = alarms.afterDelivery(earlier, zone)
+        assertEquals(listOf(first.copy(consumedDay = date.toEpochDay()), timer), afterFirst)
+        assertEquals(second, afterFirst.first().next(before - 1, zone))
+        val remaining = alarms.afterDelivery(delivered, zone).single().checked()
+        assertEquals(tomorrow.toEpochDay(), remaining.consumedDay)
+        assertEquals(date.toEpochDay(), remaining.adjacentConsumedDay)
+        assertEquals(before + 2 * DAY, remaining.next(before - 1, zone))
+        assertEquals(listOf(due), alarms.arrivals(due, before - 1, true, zone, pending.deadlines))
+    }
+
+    @Test fun anExpiredBroadcastCannotSweepInTheNextDaysUnrelatedAlarms() {
+        val late = nap.copy(fixed = at + DELIVERY_GRACE + 1)
+        val alarms = listOf(regular, weekly, late)
+        val due = Due(regular, at)
+        val arrivals = alarms.arrivals(due, at + DAY, false, zone)
+        assertEquals(listOf(due, Due(weekly, at)), arrivals)
+        val after = alarms.afterDelivery(arrivals, zone)
+        assertEquals(listOf(regular.copy(enabled = false), weekly.copy(consumedDay = date.toEpochDay()), late), after)
+        assertEquals(alarms, alarms.afterDelivery(emptyList(), zone))
+    }
 }

@@ -39,6 +39,22 @@ class ImportBoundaryTest {
         }
     }
 
+    @Test fun datesInAnOtherwiseNumericRowBelongToASeparateNightEvenWithLegacyNoiseColumns() {
+        val labels = "$fullHeader,05:30,06:00,06:15"
+        val firstRow = "$first,UTC,,$second,,1" + ",".repeat(10) + "2,1,3"
+        val followUp = ",,${first + DAY},${second + DAY},,1" + ",".repeat(10) + "4,5,6"
+        val (a, b) = read("$labels\n$firstRow\n$followUp")
+        assertEquals(first, a.night.start)
+        assertEquals(first + DAY, b.night.start)
+        assertEquals(listOf(2.0, 1.0, 3.0), a.samples.map { it.importedMotion })
+        assertEquals(listOf(4.0, 5.0, 6.0), b.samples.map { it.importedMotion })
+        assertTrue((a.samples + b.samples).all { it.importedNoise == null })
+        val bad = assertThrows(IllegalArgumentException::class.java) {
+            read("$labels\n$firstRow\n" + ",".repeat(12) + "0.25,4,5,6")
+        }
+        assertTrue(bad.message.orEmpty().contains("record 2"))
+    }
+
     @Test fun noiseAfterThirteenOrFifteenLeadingFieldsUsesTheSameTimeBins() {
         val record = "$fullHeader,05:30,05:40,06:00,Event\n" +
             "$first,UTC,,$second,,1,3.25,#rest,10000,-1,7.0,1,0.1,-2,,0.5,1.5,2.5,HR-$first-67\n"
@@ -62,6 +78,23 @@ class ImportBoundaryTest {
         assertThrows(IllegalArgumentException::class.java) { read(record.replace(",Geo,", ",Other,") + shifted) }
         assertThrows(IllegalArgumentException::class.java) { read(record + ",UTC" + ",".repeat(12) + "1,2,3") }
         assertThrows(IllegalArgumentException::class.java) { read(record + ",".repeat(19) + "4") }
+    }
+
+    @Test fun aCompleteShortNoiseRowCanFitEntirelyUnderTheOmittedMetadata() {
+        val row = "$first,UTC,,$second,,1,3.25,#rest,10000,-1,7.0,1,0.1,-2,,"
+        val blanks = ",".repeat(13)
+        for (labels in listOf("05:30", "05:30,05:55")) {
+            val readings = labels.split(',').indices.map { it.toDouble() }
+            val text = readings.joinToString(",")
+            val entry = read("$fullHeader,$labels\n$row$text\n$blanks$text").single()
+            assertEquals(readings, entry.samples.map { it.importedNoise })
+            assertEquals(readings, entry.samples.map { it.importedMotion })
+            assertEquals(-2.0, entry.night.importedLengthAdjustment)
+            assertEquals(3480, entry.night.sleepSec)
+            assertThrows(IllegalArgumentException::class.java) {
+                read("$fullHeader,$labels,06:10\n$row$text,0\n$blanks$text")
+            }
+        }
     }
 
     @Test fun eachSleepExportHeaderNeedsAnIdColumnAndBothDateColumns() {

@@ -39,11 +39,11 @@ fun AlarmWeek(vm: SleepModel, alarms: List<Alarm>, at: Long, active: Running?, d
     if (alarms.none { it.enabled }) return
     val zone = LocalZone.current
     val week = remember(alarms, at, zone, deadlines) { alarms.weekAhead(at, zone, deadlines) }
-    val count = week.values.sumOf { day -> day.count { !it.skipped } }
+    val count = remember(week) { week.values.sumOf { it.ringCount() } }
     val overview = if (count == 0) "No upcoming alarms in this period" else "${quantity(count, "alarm")} scheduled"
     fun open(slot: AlarmSlot, day: LocalDate) {
         if (slot.alarm.days == 0) vm.go(Page.ALARM_EDIT, slot.alarm.id)
-        else selected = DateReview(slot.alarm, day.toEpochDay())
+        else selected = DateReview(slot.alarm, (slot.shiftedFrom ?: day).toEpochDay())
     }
     Fold(Icons.Rounded.DateRange, "Next 7 days", overview) {
         Hint("Times follow your phone’s time zone. Tap a repeating alarm to change just that date.")
@@ -58,6 +58,9 @@ private fun ScheduleDay(day: LocalDate, slots: List<AlarmSlot>, active: Running?
     var count by rememberSaveable(day) { mutableIntStateOf(5) }
     Section(day.format(stamp("EEE, MMM d")))
     if (slots.isEmpty()) Hint("No alarm")
+    if (slots.ringCount() < slots.count { !it.skipped }) {
+        Hint("The clock jumps forward, so the same alarm appears twice at one time. It will ring once.")
+    }
     for (slot in slots.take(count)) Delivery(slot, day, active) { open(slot) }
     if (count < slots.size) {
         TextButton({ count += 10 }) { Text("Show more · ${slots.size - count} left") }
@@ -67,7 +70,10 @@ private fun ScheduleDay(day: LocalDate, slots: List<AlarmSlot>, active: Running?
 @Composable
 private fun Delivery(slot: AlarmSlot, day: LocalDate, active: Running?, action: () -> Unit) {
     val alarm = slot.alarm
+    val moved = slot.shiftedFrom?.format(stamp("EEE, MMM d"))
     val detail = when {
+        moved != null && slot.skipped -> "Skipped · Originally $moved"
+        moved != null -> "Clock change · Originally $moved"
         slot.skipped -> "Skipped"
         slot.changed(day) -> "Changed for this date"
         alarm.hasSmartWindow(LocalPrefs.current, active) -> "Smart wake-up from ${scheduledTime(slot.at - alarm.smartMin * MINUTE)}"
@@ -84,7 +90,7 @@ fun DateChanges(alarm: Alarm, change: (Alarm) -> Unit) {
     val context = LocalContext.current
     val at = tick(MINUTE)
     val today = at.local().toLocalDate()
-    val changes = alarm.upcomingChanges(today)
+    val changes = alarm.upcomingChanges(firstScheduleDate(at, LocalZone.current))
     val summary = if (changes.isEmpty()) "Skip, add or move one alarm" else quantity(changes.size, "date")
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }
     Fold(Icons.Rounded.EditCalendar, "Date exceptions", summary) {
@@ -117,7 +123,8 @@ fun DateChanges(alarm: Alarm, change: (Alarm) -> Unit) {
 @Composable
 private fun ChangeOneDay(alarm: Alarm, day: LocalDate, close: () -> Unit, apply: (Alarm) -> Unit) {
     val standard = alarm.usualMinute(day)
-    val edited = day.toEpochDay() == alarm.skipDay || day.toEpochDay() in alarm.repeat.exceptions
+    val key = day.toEpochDay()
+    val edited = key == alarm.skipDay || key == alarm.pairedSkipDay || key in alarm.repeat.exceptions
     var error by rememberSaveable(day) { mutableStateOf("") }
     fun choose(minute: Int?) {
         try {
@@ -143,7 +150,7 @@ private fun ChangeOneDay(alarm: Alarm, day: LocalDate, close: () -> Unit, apply:
 
 @Composable
 private fun DateActions(alarm: Alarm, day: LocalDate, choose: (Int?) -> Unit) {
-    if (!alarm.canChange(day) || day < LocalDate.now()) {
+    if (!alarm.canChange(day) || day < firstScheduleDate(now(), LocalZone.current)) {
         Hint("Choose a date in the active schedule, starting today or after your break.", color = palette.tertiary)
         return
     }

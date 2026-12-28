@@ -26,11 +26,11 @@ data class MorningComparison(
         private const val MIN_DAYS = 3
 
         fun of(night: Night, history: List<Night>, sleepDay: SleepDay = SleepDay()): MorningComparison? {
-            if (!eligible(night)) return null
+            if (!night.eligible || night.nap) return null
             val date = sleepDay.date(night)
             val dates = date.minusDays(28)..date.minusDays(1)
-            val baseline = history.filter { sleepDay.date(it) in dates && it.end <= night.start && eligible(it) }
-                .groupBy(sleepDay::date).values.map { list -> list.maxBy { it.sleepSec } }
+            val baseline = history.filter { it.eligible && it.end <= night.start && sleepDay.date(it) in dates }
+                .groupBy(sleepDay::date).values.mapNotNull { it.mainSleep() }
             if (baseline.size < MIN_DAYS) return null
             val difference = night.sleepSec - baseline.map { it.sleepSec }.average()
             return MorningComparison(
@@ -46,8 +46,6 @@ data class MorningComparison(
                 },
             )
         }
-
-        private fun eligible(n: Night) = n.eligible && !n.nap
 
         private fun shift(current: Int, usual: List<Int>) =
             Trends.clockMean(usual)?.let { (current - it + 720).mod(1440) - 720 }

@@ -36,6 +36,44 @@ class TrendComparisonFlowTest : TrackingFixture() {
         ui.onNode(hasText(name) and hasClickAction() and hasAnyAncestor(isPopup())).performScrollTo().performClick()
     }
 
+    @Test fun theCursorUsesTheMainNightForWakeMeasuresAndOpensEachEntrySeparately() {
+        val wake = end.at(420)
+        val main = Night(wake - 8 * HOUR, wake, sleepSec = 26_400, unknownSec = 600, latencySec = 300,
+            wakeHistory = WakeHistory(2, 1, 5, 90), note = "Early wake")
+        val nap = Night(end.at(850), end.at(875), nap = true, note = "Afternoon rest")
+        store.save(Session(main))
+        store.save(Session(nap))
+        period()
+        val cursor = ui.onNodeWithContentDescription("Sleep day")
+        cursor.assert(hasStateDescription("${date(0)}: 7 h 45 min"))
+        fun measure(metric: TrendMetric, message: String) {
+            choose("Change measure", metric.label)
+            ui.onNodeWithText(message, substring = true).performScrollTo().assertIsDisplayed()
+        }
+        measure(TrendMetric.EARLY, "How early the first smart alarm rang.")
+        cursor.assert(hasStateDescription("${date(0)}: 1 min"))
+        measure(TrendMetric.REQUESTED, "This is how much snooze time you asked for.")
+        cursor.assert(hasStateDescription("${date(0)}: 5 min"))
+        measure(TrendMetric.MIDPOINT, "Halfway between the recorded start and end of the night.")
+        measure(TrendMetric.ONSET, "When the first quiet or very still period began.")
+        measure(TrendMetric.AWAKE, "Includes settling time and pauses. Excludes unmeasured time.")
+        cursor.assert(hasStateDescription("${date(0)}: 30 min"))
+        tap("View 2 entries")
+        waitFor("Nap · 25 min")
+        ui.onNodeWithText("Night · 7 h 20 min").assertExists()
+        ui.onNodeWithText("Close").performClick()
+        for ((label, entry) in listOf("Nap · 25 min" to nap, "Night · 7 h 20 min" to main)) {
+            tap("View 2 entries")
+            ui.onNodeWithText(label).performClick()
+            waitFor(entry.note)
+            back()
+            waitFor("View 2 entries")
+            cursor.assert(hasStateDescription("${date(0)}: 30 min"))
+        }
+        assertEquals(Session(main), store.session(main.id))
+        assertEquals(Session(nap), store.session(nap.id))
+    }
+
     @Test fun rollingLinesTrackTheCursorAndKeepTheOriginalReportAndDailyPair() {
         repeat(7) { day -> night(day.toLong(), 400 + day * 10, if (day < 4) 60 + 2 * day else null, null) }
         val before = store.open().history

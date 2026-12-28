@@ -228,6 +228,9 @@ class ExportPrecisionTest {
         assertEquals(suffix, stages(deep, open, end))
         assertEquals(suffix, stages(deep, open, "DEEP_END:${stop - 1}", end))
         assertEquals(suffix, stages(deep, open, "DEEP_END:${stop - 1}", "DEEP_END:$stop", end))
+        val adjacent = listOf(StageInterval(ImportedStage.DEEP, start, rem)) + suffix
+        assertEquals(adjacent, stages(deep, "DEEP_END:$rem", open, end, "DEEP_END:$stop"))
+        assertEquals(adjacent, stages(end, "DEEP_END:$stop", open, "DEEP_END:$rem", deep))
         assertEquals(suffix, stages("LIGHT_START:$start", open, "LIGHT_END:$stop", end))
         assertEquals(suffix, stages("DEEP_START:${rem - 999}", open, "DEEP_END:$stop", end))
         assertEquals(suffix, stages(deep, "LIGHT_START:$start", open, "DEEP_END:$stop", end))

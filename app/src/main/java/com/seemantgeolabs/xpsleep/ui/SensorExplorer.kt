@@ -136,10 +136,8 @@ private fun SignalTrace.display(index: Int?) =
 @Composable
 private fun readingTime(n: Night, time: Long, seconds: Boolean = true): String {
     val local = time.local(n.zoneId)
-    val suffix = if (seconds) ":ss" else ""
-    val pattern = if (Local24.current) "HH:mm$suffix" else "h:mm$suffix a"
-    val day = if (n.start.local(n.zoneId).toLocalDate() == n.date) "" else "MMM d · "
-    return local.format(stamp(day + pattern + if (local.repeatedTime) " xxx" else ""))
+    val day = if (n.start.local(n.zoneId).toLocalDate() == n.date) "" else local.format(stamp("MMM d · "))
+    return day + local.timeText(Local24.current, seconds)
 }
 
 @Composable

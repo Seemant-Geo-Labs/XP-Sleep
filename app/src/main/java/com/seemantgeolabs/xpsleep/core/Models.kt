@@ -129,8 +129,8 @@ data class Preferences(
         windDown.checked()
     }
 
-    fun newAlarm() = alarmDefaults.copy(id = newId(), title = "", minute = (bedtime + goalMin).mod(1440),
-        date = null, days = 0, enabled = true, skipDay = null, consumedDay = null, parent = null, count = 0, backupTurn = 0,
+    fun newAlarm() = alarmDefaults.restarted().copy(id = newId(), title = "", minute = (bedtime + goalMin).mod(1440),
+        date = null, days = 0, parent = null, count = 0, backupTurn = 0,
         repeat = RepeatRule(), snoozedMin = 0, stopSnoozeAt = null)
 }
 

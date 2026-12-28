@@ -78,6 +78,14 @@ data class RepeatRule(
     val searchDays get() = (3L + exceptions.size) * if (firstShift == null) weeks.longestGap else onDays + offDays
 }
 
+/** Reconfirming a preset keeps the chosen date, skips and prior rings. A shift cycle also uses all seven bits. */
+internal fun Alarm.withRepeatDays(selected: Int): Alarm {
+    require(selected in 0..127)
+    if (repeat.firstShift == null && selected == days) return this
+    val rule = if (selected == 0) RepeatRule() else repeat.copy(firstShift = null)
+    return restarted().copy(days = selected, date = null, repeat = rule)
+}
+
 @Serializable
 data class SnoozeRule(
     val halve: Boolean = false,

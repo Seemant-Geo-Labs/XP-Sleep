@@ -1,7 +1,8 @@
 package com.seemantgeolabs.xpsleep.core
 
-import java.time.LocalDateTime
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
@@ -33,13 +34,15 @@ internal fun Night.checkImportedDuration() {
 /** Sleep as Android can label either end of an interval. Resolve wall times in the recording zone. */
 internal object ExportTimes {
     private val clock = DateTimeFormatter.ofPattern("H:mm[:ss]", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
+
     fun boundaries(n: Night, labels: List<String>): List<Int> {
         if (labels.isEmpty()) return emptyList()
         val times = mutableListOf<Int>()
         val total = n.totalSec
+        val dates = possibleDates(n)
         fun evenlySpaced() = (0..labels.size).map { (it.toLong() * total / labels.size).toInt() }
         for (label in labels) {
-            val offset = offset(n, label, times.lastOrNull() ?: -1) ?: return evenlySpaced()
+            val offset = offset(n, dates, label, times.lastOrNull() ?: -1) ?: return evenlySpaced()
             times += offset
         }
         if (times.first() > 0 && endsAtLastLabel(n, labels.last(), times.last())) {
@@ -57,13 +60,19 @@ internal object ExportTimes {
         return (minute - n.start) / 1000 == last.toLong()
     }
 
-    private fun offset(n: Night, label: String, previous: Int): Int? {
+    /** A midnight rollback can revisit yesterday. A 48-hour session can also span four dates. */
+    private fun possibleDates(n: Night): List<LocalDate> {
+        val first = n.start.local(ZoneOffset.MIN).toLocalDate().toEpochDay()
+        val last = n.end.local(ZoneOffset.MAX).toLocalDate().toEpochDay()
+        return (first..last).map(LocalDate::ofEpochDay)
+    }
+
+    private fun offset(n: Night, dates: List<LocalDate>, label: String, previous: Int): Int? {
         val local = runCatching { LocalTime.parse(label, clock) }.getOrNull() ?: return null
-        val zone = n.zoneId
-        val start = n.start.local(zone).toLocalDate()
-        for (delta in 0L..2L) {
-            val date = LocalDateTime.of(start.plusDays(delta), local)
-            for (zoneOffset in zone.rules.getValidOffsets(date)) {
+        val rules = n.zoneId.rules
+        for (day in dates) {
+            val date = day.atTime(local)
+            for (zoneOffset in rules.getValidOffsets(date)) {
                 val ms = date.toInstant(zoneOffset).toEpochMilli() - n.start
                 if (ms < -59_999 || ms > n.end - n.start) continue
                 val seconds = (ms / 1000).toInt().coerceAtLeast(0)

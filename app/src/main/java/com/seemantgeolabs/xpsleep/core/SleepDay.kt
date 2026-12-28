@@ -20,11 +20,20 @@ data class SleepDay(val cutoff: Int = 0, val endDate: Boolean = false) {
     fun dateAt(instant: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate {
         val date = instant.local(zone).toLocalDate()
         if (cutoff == 0) return date
-        val time = date.atTime(cutoff.clock())
+        val first = when {
+            instant < date.start(zone) -> date.minusDays(1)
+            // A rollback across midnight can repeat yesterday after today's cutoff.
+            instant >= date.plusDays(1).start(zone) -> date.plusDays(1)
+            else -> date
+        }
+        return if (endDate) first.plusDays(1) else first
+    }
+
+    private fun LocalDate.start(zone: ZoneId): Long {
+        val time = atTime(cutoff.clock())
         val transition = zone.rules.getTransition(time)
         // Use the first valid minute after a gap and the first occurrence during a repeat.
         val start = if (transition?.isGap == true) transition.instant else time.atZone(zone).toInstant()
-        val first = if (instant < start.toEpochMilli()) date.minusDays(1) else date
-        return if (endDate) first.plusDays(1) else first
+        return start.toEpochMilli()
     }
 }

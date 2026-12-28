@@ -145,8 +145,8 @@ private fun RecordingPages(index: Int, more: Boolean, change: (Int) -> Unit) {
 @Composable
 private fun ClipRow(vm: SleepModel, clip: Recording, player: ClipPlayback, export: (Recording) -> Unit) {
     val event = clip.event
-    val pattern = if (Local24.current) "MMM d yyyy · HH:mm:ss" else "MMM d yyyy · h:mm:ss a"
-    val whenRecorded = event.at.local(clip.night.zoneId).format(stamp(pattern))
+    val local = event.at.local(clip.night.zoneId)
+    val whenRecorded = local.format(stamp("MMM d yyyy · ")) + local.timeText(Local24.current, seconds = true)
     val label = event.type.label + (event.confidence?.let { " · $it% match" } ?: "")
     ListRow(null, label, whenRecorded) { vm.go(Page.DETAIL, clip.night.id) }
     RecordingAudio(vm, clip, player, export, showWaveform = true)

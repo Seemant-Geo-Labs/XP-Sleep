@@ -12,14 +12,31 @@ fun List<Alarm>.arrivals(
     deadlines: Map<String, Long> = emptyMap(),
 ): List<Due> {
     if (smart) return listOf(due)
-    val through = maxOf(at, due.at)
+    val through = at.coerceIn(due.at, due.at + DELIVERY_GRACE)
     return mapNotNull { alarm ->
         if (alarm.id == due.alarm.id) due
         else {
             val deadline = deadlines[alarm.id] ?: alarm.next(due.at - 1, zone)
             deadline?.takeIf { it in due.at..through && alarm.next(it - 1, zone) == it }?.let { Due(alarm, it) }
         }
-    }.sortedBy { it.at }
+    }.flatMap { it.through(through, zone) }.sortedBy { it.at }
+}
+
+/** A date exception can put two occurrences of one repeating alarm a few minutes apart. */
+private fun Due.through(last: Long, zone: ZoneId) = generateSequence(this) { current ->
+    if (current.at >= last || current.alarm.days == 0) return@generateSequence null
+    val remaining = current.alarm.consumeRepeat(current.at, zone)
+    val next = remaining.next(current.at, zone) ?: return@generateSequence null
+    if (next <= last) Due(remaining, next) else null
+}
+
+/** Later arrivals already carry the dates consumed by earlier ones. */
+internal fun List<Alarm>.afterDelivery(arrivals: List<Due>, zone: ZoneId = ZoneId.systemDefault()): List<Alarm> {
+    val last = arrivals.associateBy { it.alarm.id }
+    return mapNotNull { alarm ->
+        val due = last[alarm.id] ?: return@mapNotNull alarm
+        due.alarm.consumed(due.at, zone)
+    }
 }
 
 /** Preserve every due occurrence, including a second alarm when the first one was just removed. */

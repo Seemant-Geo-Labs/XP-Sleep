@@ -34,6 +34,14 @@ class AlarmTest {
         assertEquals(alarm, json.decodeFromString<Preferences>(json.encodeToString(prefs)).alarmDefaults)
     }
 
+    @Test fun aDaytimeSleepGoalCanEndBeforeMidnightAtMidnightOrAfterIt() {
+        val cases = listOf(435 to 915, 959 to 1439, 960 to 0, 961 to 1, 1439 to 479)
+        for ((bedtime, expected) in cases) {
+            val prefs = Preferences(bedtime = bedtime, goalMin = 480, delayMin = 20, alarmDefaults = alarm)
+            assertEquals(expected, prefs.newAlarm().checked().minute)
+        }
+    }
+
     @Test fun individualReminderCrossesMidnightAndSkipsConsumedOccurrences() {
         val reminder = requireNotNull(alarm.nextReminder(evening, false, zone))
         assertEquals(monday.at(22 * 60 + 45, zone), reminder.at)

@@ -103,8 +103,8 @@ private fun AlarmItem(vm: SleepModel, a: Alarm, at: Long, next: Long?, run: Runn
 
 @Composable
 private fun AlarmSummary(a: Alarm, next: Long?, run: Running?) {
-    val time = a.fixed?.let { timeLabel(it) } ?: clockLabel(a.minute)
-    val date = if (a.days == 0 && next != null) next.local().format(stamp("EEE, MMM d")) else a.repeatLabel()
+    val time = a.fixed?.let { liveClock(it) } ?: clockLabel(a.minute)
+    val date = if (a.days == 0 && next != null) a.scheduledDay(next, LocalZone.current).format(stamp("EEE, MMM d")) else a.repeatLabel()
     Text(time, color = if (a.enabled) palette.onSurface else palette.onSurfaceVariant, style = face.displaySmall)
     Text("${a.label} · $date", style = face.titleSmall)
     AlarmSignal(a)
@@ -145,7 +145,7 @@ private fun AlarmSwitch(vm: SleepModel, a: Alarm, at: Long) {
         return
     }
     Switch(a.enabled, { on ->
-        val changed = a.copy(enabled = on, skipDay = null)
+        val changed = a.undoSkip().copy(enabled = on)
         if (!on) vm.editAlarm(changed, a)
         else if (vm.clock.exact) vm.userAction = { vm.editAlarm(changed, a) }
         else vm.go(Page.HEALTH)
@@ -154,12 +154,10 @@ private fun AlarmSwitch(vm: SleepModel, a: Alarm, at: Long) {
 
 @Composable
 private fun SkipAction(vm: SleepModel, a: Alarm, at: Long, next: Long) {
-    val skipped = a.skipDay?.let { key ->
-        val day = LocalDate.ofEpochDay(key)
-        a.copy(skipDay = null).minuteOn(day)?.let { day.alarmAt(it, at) > at }
-    } == true
+    val zone = LocalZone.current
+    val skipped = a.canUndoSkip(at, zone)
     TextButton({
-        vm.editAlarm(a.copy(skipDay = if (skipped) null else next.local().toLocalDate().toEpochDay()), a)
+        vm.editAlarm(if (skipped) a.undoSkip() else a.skipOccurrence(next, zone), a)
     }, contentPadding = PaddingValues(0.dp)) {
         Text(if (skipped) "Undo skip" else "Skip ${next.local().format(stamp("EEE, MMM d"))}")
     }
@@ -171,9 +169,7 @@ private fun initialAlarm(vm: SleepModel, id: String?, prefs: Preferences): Alarm
     if (vm.route.page == Page.ALARM_DEFAULTS) return prefs.alarmDefaults
     vm.route.alarmRequest?.let { return it.draft(prefs) }
     val current = vm.clock.book.alarms.find { it.id == id } ?: return prefs.newAlarm()
-    if (vm.route.page == Page.COPY_ALARM) return current.copy(
-        id = newId(), date = null, skipDay = null, consumedDay = null, enabled = true,
-    )
+    if (vm.route.page == Page.COPY_ALARM) return current.restarted().copy(id = newId(), date = null)
     return current
 }
 
@@ -257,7 +253,9 @@ private fun AlarmTime(a: Alarm, change: (Alarm) -> Unit) {
     val focus = LocalFocusManager.current
     val use24 = Local24.current
     Surface(onClick = {
-        context.pickTime(a.minute, use24) { change(a.copy(minute = it, enabled = true, skipDay = null, consumedDay = null)) }
+        context.pickTime(a.minute, use24) {
+            if (it != a.minute) change(a.restarted().copy(minute = it))
+        }
     }, color = palette.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 22.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(clockLabel(a.minute), Modifier.weight(1f), style = face.displayMedium, color = palette.primary)

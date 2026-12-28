@@ -162,13 +162,9 @@ fun SleepTheme(prefs: Preferences, content: @Composable () -> Unit) {
 fun stamp(pattern: String): DateTimeFormatter = DateTimeFormatter.ofPattern(pattern, Locale.getDefault())
 fun clockText(minute: Int, use24: Boolean) = minute.mod(1440).clock().format(stamp(if (use24) "HH:mm" else "h:mm a"))
 @Composable fun clockLabel(minute: Int) = clockText(minute, Local24.current)
-@Composable fun timeLabel(time: Long, zone: ZoneId = LocalZone.current) = clockLabel(time.local(zone).toLocalTime().minutes())
-
-@Composable
-internal fun scheduledTime(at: Long): String {
-    val local = at.local(LocalZone.current)
-    return clockLabel(local.toLocalTime().minutes()) + local.alarmOffset()
-}
+@Composable internal fun liveClock(at: Long) = clockLabel(at.local(LocalZone.current).toLocalTime().minutes())
+@Composable internal fun timeLabel(time: Long, zone: ZoneId) = time.local(zone).timeText(Local24.current)
+@Composable internal fun scheduledTime(at: Long) = timeLabel(at, LocalZone.current)
 
 @Composable
 internal fun wakeTime(at: Long) = "${at.local(LocalZone.current).format(stamp("EEE"))} ${scheduledTime(at)}"

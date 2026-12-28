@@ -28,20 +28,38 @@ fun TimelineTools(vm: SleepModel, session: Session, version: ByteArray) {
     }
     Gap()
     Fold(Icons.Rounded.Tune, "Edit timeline", "Review awake periods, correct labels, split or join recordings") {
-        if (recorded.any { it.measured }) CorrectionEditor(vm, session)
+        val revision = remember(version) { version.toList() }
+        if (recorded.any { it.measured }) CorrectionEditor(vm, session, revision)
         else Hint("This recording has no measured activity to correct.")
-        if (recorded.size > 1) SplitTool(vm, session, version)
+        if (recorded.size > 1) SplitTool(vm, session, revision)
         if (neighbors.isNotEmpty()) MergeTool(vm, session, version, neighbors)
     }
     HorizontalDivider(color = palette.outlineVariant)
 }
 
 @Composable
-private fun CorrectionEditor(vm: SleepModel, record: Session) {
+private fun CorrectionEditor(vm: SleepModel, record: Session, revision: List<Byte>) {
     val samples = record.samples
+    var reviewed by rememberSaveable(stateSaver = draftSaver<List<Byte>>()) { mutableStateOf(revision) }
+    var submitted by remember { mutableStateOf<Session?>(null) }
     var start by rememberSaveable { mutableIntStateOf(0) }
     var end by rememberSaveable { mutableIntStateOf(samples.lastIndex) }
     var edit by rememberSaveable { mutableStateOf(Correction.AWAKE) }
+    // Keep the selected range after our own save. A different edit can move every sample.
+    if (reviewed != revision) {
+        if (submitted != record) {
+            Banner("This recording changed. Review the new timeline before correcting it.", warn = true,
+                action = "Review timeline") {
+                start = 0
+                end = samples.lastIndex
+                edit = Correction.AWAKE
+                reviewed = revision
+                submitted = null
+            }
+            return
+        }
+        SideEffect { reviewed = revision; submitted = null }
+    }
     val from = start.coerceIn(samples.indices)
     val to = end.coerceIn(from, samples.lastIndex)
     val n = record.night
@@ -50,7 +68,7 @@ private fun CorrectionEditor(vm: SleepModel, record: Session) {
     val duration = remember(samples, from, to) {
         samples.subList(from, to + 1).filter { it.measured }.sumOf { it.seconds }
     }
-    AwakeSelector(record) {
+    AwakeSelector(record, revision) {
         start = it.first
         end = it.last
         edit = Correction.REST
@@ -74,7 +92,10 @@ private fun CorrectionEditor(vm: SleepModel, record: Session) {
     StatLine("Sleep after correction", secondsText(corrected.night.sleepSec))
     Gap()
     Secondary("Save correction", Icons.Rounded.Check, Modifier.fillMaxWidth(),
-        enabled = vm.operation == null && corrected.samples != samples) { vm.save(corrected, record, exit = false) }
+        enabled = vm.operation == null && corrected.samples != samples) {
+        submitted = corrected
+        vm.save(corrected, record, exit = false)
+    }
 }
 
 @Composable
@@ -88,16 +109,12 @@ private fun BoundaryControls(name: String, current: Int, range: IntRange, change
 }
 
 @Composable
-internal fun atTime(n: Night, at: Long): String {
-    val date = at.local(n.zoneId).toLocalDate()
-    val day = if (n.start.local(n.zoneId).toLocalDate() == date) "" else date.format(stamp("EEE "))
-    return day + timeLabel(at, n.zoneId)
-}
+internal fun atTime(n: Night, at: Long) = n.boundaryText(at, Local24.current)
 
 @Composable
-private fun SplitTool(vm: SleepModel, record: Session, version: ByteArray) {
-    var selected by rememberSaveable { mutableIntStateOf(record.samples.size / 2) }
-    var confirm by rememberSaveable { mutableStateOf<ByteArray?>(null) }
+private fun SplitTool(vm: SleepModel, record: Session, revision: List<Byte>) {
+    var selected by rememberReview(revision, record.samples.size / 2)
+    var confirm by rememberReview(revision)
     var splitAt by rememberSaveable { mutableStateOf<Long?>(null) }
     val range = 1..record.samples.lastIndex
     val index = selected.coerceIn(range)
@@ -110,14 +127,14 @@ private fun SplitTool(vm: SleepModel, record: Session, version: ByteArray) {
         BoundaryControls("Split", index, range) { selected = it }
     }
     Gap()
-    Secondary("Split here", Icons.Rounded.ContentCut, Modifier.fillMaxWidth(), enabled = vm.operation == null) { confirm = version }
+    Secondary("Split here", Icons.Rounded.ContentCut, Modifier.fillMaxWidth(), enabled = vm.operation == null) { confirm = true }
     if (record.night.end == splitAt) {
         Gap()
         Hint("Saved as two journal entries. You can join them again below.", color = palette.primary)
     }
-    if (confirm.contentEquals(version)) Confirm("Split at $at?", "Notes, dreams and your rating stay with the first entry. Both keep the tags. Each recording keeps its own readings, events and clips.",
-        "Split", { confirm = null }) {
-        confirm = null
+    if (confirm) Confirm("Split at $at?", "Notes, dreams and your rating stay with the first entry. Both keep the tags. Each recording keeps its own readings, events and clips.",
+        "Split", { confirm = false }) {
+        confirm = false
         splitAt = record.samples[index].at
         vm.split(record, index)
     }

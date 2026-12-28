@@ -117,6 +117,8 @@ data class Alarm(
     /** Keep the stored name for snoozes created before goal alarms were added. */
     @SerialName("napDeadline") val countdownDeadline: Boolean = false,
     val checkNumber: Int = 0,
+    val adjacentConsumedDay: Long? = null,
+    val pairedSkipDay: Long? = null,
 ) {
     val label get() = when (kind) {
         AlarmKind.NAP -> "Nap"
@@ -183,8 +185,10 @@ data class Alarm(
     private fun validateDates() {
         require(smartMin in 0..120)
         date.checkDay()
-        skipDay.checkDay()
+        checkSkippedDays(skipDay, pairedSkipDay)
         consumedDay.checkDay()
+        adjacentConsumedDay.checkDay()
+        require(adjacentConsumedDay == null || consumedDay != null && kotlin.math.abs(adjacentConsumedDay - consumedDay) == 1L)
         require((kind == AlarmKind.REGULAR) == (fixed == null))
         fixed.checkDeadline()
         stopSnoozeAt.checkDeadline()
@@ -198,25 +202,26 @@ data class Alarm(
     private fun occurrence(after: Long, zone: ZoneId, selectedAt: Long): Long? {
         if (!enabled) return null
         if (fixed != null) return fixed.takeIf { it > after }
-        if (days == 0 && date != null) return LocalDate.ofEpochDay(date).alarmAt(minute, selectedAt, zone).takeIf { it > after }
-        val today = repeat.begin(after.local(zone).toLocalDate())
-        for (offset in 0L..repeat.searchDays) {
-            val day = today.plusDays(offset)
-            val candidate = day.alarmAt(minuteOn(day) ?: continue, selectedAt, zone)
-            if (candidate > after) return candidate
+        if (days == 0) {
+            val due = date?.let { LocalDate.ofEpochDay(it).alarmAt(minute, selectedAt, zone) }
+                ?: nextOneTime(selectedAt, zone).at
+            return due.takeIf { it > after }
         }
-        return null
+        val today = repeat.begin(after.local(zone).toLocalDate())
+        return today.firstAfter(after, -1L..repeat.searchDays) { day ->
+            minuteOn(day)?.let { day.alarmAt(it, selectedAt, zone) }
+        }?.at
     }
 
     fun prepared(at: Long, zone: ZoneId = ZoneId.systemDefault()): Alarm {
         if (kind != AlarmKind.REGULAR) return copy(date = null)
         if (days != 0) {
-            val today = at.local(zone).toLocalDate().toEpochDay()
-            return copy(date = null, repeat = repeat.copy(exceptions = repeat.exceptions.filterKeys { it >= today }))
+            val first = firstScheduleDate(at, zone).toEpochDay()
+            return copy(date = null, repeat = repeat.copy(exceptions = repeat.exceptions.filterKeys { it >= first }))
         }
         return if (date == null || LocalDate.ofEpochDay(date).alarmAt(minute, at, zone) <= at) {
-            val day = requireNotNull(copy(enabled = true, date = null, skipDay = null, consumedDay = null).next(at, zone))
-            copy(date = day.local(zone).toLocalDate().toEpochDay(), skipDay = null, consumedDay = null)
+            val day = nextOneTime(at, zone).day
+            restarted().copy(enabled = enabled, date = day.toEpochDay())
         } else this
     }
 
@@ -224,7 +229,7 @@ data class Alarm(
         kind != AlarmKind.REGULAR -> null
         days == 0 && options.removeOnce -> null
         days == 0 -> copy(enabled = false)
-        else -> copy(consumedDay = due.local(zone).toLocalDate().toEpochDay())
+        else -> consumeRepeat(due, zone)
     }
 
     fun followUp(at: Long, snooze: Boolean, deadline: Long = at, minutes: Int? = null): Alarm? {
@@ -242,7 +247,8 @@ data class Alarm(
     }
 
     internal fun timer(type: AlarmKind, whenNext: Long) = copy(
-        id = newId(), days = 0, date = null, skipDay = null, consumedDay = null, smartMin = 0,
+        id = newId(), days = 0, date = null, skipDay = null, pairedSkipDay = null,
+        consumedDay = null, adjacentConsumedDay = null, smartMin = 0,
         repeat = RepeatRule(), parent = parent ?: id, kind = type, fixed = whenNext,
     )
 

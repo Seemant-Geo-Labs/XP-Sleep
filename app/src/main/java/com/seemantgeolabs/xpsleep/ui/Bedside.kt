@@ -138,7 +138,7 @@ private fun ClockInk.color() = when (this) {
 
 @Composable
 private fun ClockFace(options: BedsideOptions, at: Long, alarm: String?, battery: Battery?, close: () -> Unit) {
-    val label = timeLabel(at)
+    val label = liveClock(at)
     val color = options.ink.color()
     val (x, y) = bedsideOffset(at)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)
