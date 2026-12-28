@@ -37,7 +37,7 @@ fun SleepScreen(vm: SleepModel, data: Library, live: Live) {
         Gap()
         Hint("Starting sleep tracking…")
     }
-    else if (running != null) key(running.id) { Tracking(vm, live, running, clock) }
+    else if (running != null) key(running.id) { Tracking(vm, live, running.forDisplay(), clock) }
     else if (data.active != null) key(data.active.id) { Recover(vm, data.active, clock) }
     else key("ready") {
         var tags by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -61,6 +61,14 @@ fun SleepScreen(vm: SleepModel, data: Library, live: Live) {
             PreviousSleep(vm, data.history.firstOrNull())
         }
     }
+}
+
+/** Android may redraw the activity before the service has checkpointed a clock correction. */
+@Composable
+private fun Running.forDisplay(): Running {
+    val current = clock ?: return this
+    val shift = remember(current, clockShift, LocalClockRevision.current) { clockChange(current.read(), now()) }
+    return if (shift == null) this else copy(clockShift = shift)
 }
 
 fun sensorSummary(p: Preferences): String {
@@ -131,6 +139,8 @@ private fun WallClock(local: java.time.ZonedDateTime, large: Boolean, narrow: Bo
 @Composable
 private fun sceneCaption(run: Running?, at: Long) = when {
     run == null -> at.local().format(stamp("EEEE, MMM d"))
+    run.resumeDue(at) -> "Timed pause ended"
+    run.resumeAt != null -> "Resumes in ${elapsed(run.resumeAt - at)}"
     run.paused -> "Tracking paused"
     run.delayUntil > at -> "Settling in · ${elapsed(run.delayUntil - at)}"
     run.napMin > 0 -> "Nap · ${timeLabel(at + run.clockShift)}"
@@ -311,12 +321,17 @@ private fun Recover(vm: SleepModel, run: Running, clock: ClockState) {
     val current = run.clock?.takeIf { it.boot == boot && boot >= 0 }
     val reminder = alarmReminder(run, clock)
     Body {
-        val wall = tick(MINUTE)
+        val wall = tick(if (run.resumeAt == null) MINUTE else 1000)
         val sessionTime = current?.read() ?: wall
         TimeScene(run.copy(clock = current, clockShift = wall - sessionTime))
         Section("Session in progress")
-        Hint(if (run.prefs.timerOnly) "Resume the timer or save elapsed time up to now. You can confirm sleep time in your report."
-            else "If tracking was interrupted, resume it or save the readings up to the last checkpoint.")
+        Hint(when {
+            run.prefs.timerOnly -> "Resume the timer or save elapsed time up to now. You can confirm sleep time in your report."
+            run.resumeAt != null -> "Save the last readings and the time already spent on this break. Any later markers stay in the journal."
+            else -> "If tracking was interrupted, resume it or save the readings up to the last checkpoint."
+        })
+        if (run.resumeAt != null) Hint(if (run.resumeDue(sessionTime)) "The timed pause has ended."
+            else "Resuming this session keeps the rest of your timed pause.")
         if (reminder.isNotBlank()) {
             Gap()
             Hint(if (run.napAlarmId != null) "Saving or discarding this session cancels the nap alarm."
@@ -353,10 +368,12 @@ private fun Tracking(vm: SleepModel, live: Live, run: Running, clock: ClockState
     }) {
         TrackingActions(run, { send(it) }) { finish = true }
         Gap()
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton({ send(TrackingService.AWAKE); vm.show("Awake marker saved") }, Modifier.weight(1f)) { Text("I’m awake") }
-            TextButton({ mark = true }, Modifier.weight(1f)) { Text("Add marker") }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            if (!run.paused) TimedPause { send(TrackingService.PAUSE, it.toString()) }
+            TextButton({ send(TrackingService.AWAKE); vm.show("Awake marker saved") }) { Text("I’m awake") }
+            TextButton({ mark = true }) { Text("Add marker") }
         }
+        if (run.resumeAt != null) Hint("Tap Resume to end the pause early. Android may delay automatic resume in battery saver.")
         ListRow(Icons.Rounded.Sell, "Session tags", run.tags.joinToString(", ").ifEmpty { "Add tags for tonight" }) { tagging = true }
         if (live.error != null) Banner(live.error, warn = true)
         LivePanel(run, live)
@@ -381,6 +398,23 @@ private fun Tracking(vm: SleepModel, live: Live, run: Running, clock: ClockState
     }
     if (tagging) TagDialog(vm, run.tags, { tagging = false }) {
         send(TrackingService.TAGS, it.joinToString(", "))
+    }
+}
+
+@Composable
+private fun TimedPause(select: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }) {
+            Text("Pause for")
+            Icon(Icons.Rounded.ArrowDropDown, null)
+        }
+        DropdownMenu(open, { open = false }) {
+            for (length in pauseLengths) DropdownMenuItem(
+                text = { Text(minutesText(length)) },
+                onClick = { open = false; select(length) },
+            )
+        }
     }
 }
 

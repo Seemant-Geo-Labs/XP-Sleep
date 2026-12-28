@@ -27,6 +27,8 @@ Use **Add oximeter** after selecting a heart strap to read oxygen from a second 
 
 Choose **Start sleep tracking** or **Take a nap**. Pause to stop measurements, mark awake periods and add notes or tags during a session. Tap the lake to open a dim bedside clock. **Settings → Bedside clock** controls the dial, brightness, battery display, next alarm and screen timeout.
 
+Use **Pause** until you’re ready to resume, or **Pause for** to take a 5, 10, 15, 30 or 60 minute break. Turn on **Tracking setup → Flip to pause** with phone motion to take a five-minute break by turning the phone over and leaving it flat. A ringing or snoozed alarm takes priority over the gesture. Pausing releases the tracking wake lock and leaves alarms set. Battery saver can delay automatic resume. A delay beyond the requested break leaves a gap in the readings.
+
 For a shortcut, open **Settings → Home and mornings → Add Quick Settings tile** on Android 13 or later. You can also edit Quick Settings and drag in **XP-Sleep**, or add the home screen widget. Tap **Start sleep tracking** or **Start sleep timer** to open the app and start. During a session, the shortcut opens the controls. After an interruption it opens recovery. A locked phone or **Hide screen contents** requires you to review the session in the app.
 
 ### Wind down

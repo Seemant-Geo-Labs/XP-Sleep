@@ -3,7 +3,6 @@ package com.seemantgeolabs.xpsleep
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.seemantgeolabs.xpsleep.core.*
@@ -18,7 +17,7 @@ import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class JournalFlowTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule val ui = appRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val store get() = SleepStore.get(context)
     private val created = mutableListOf<String>()

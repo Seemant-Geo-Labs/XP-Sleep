@@ -4,7 +4,6 @@ import android.Manifest
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.seemantgeolabs.xpsleep.alarms.AlarmClock
@@ -21,7 +20,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FlowTest {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule val ui = appRule()
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val store get() = SleepStore.get(context)
 

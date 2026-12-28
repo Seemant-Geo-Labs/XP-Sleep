@@ -32,6 +32,12 @@ class TrackerSensorTest : TrackingFixture() {
                 window.acceleration(x, 0.0, 9.8, from + it * 100)
             }
         }
+
+        fun flip() {
+            check(running)
+            val now = SystemClock.elapsedRealtime()
+            for (i in 0..20) window.acceleration(0.0, 0.0, if (i < 10) 9.81 else -9.81, now - 1000 + i * 50)
+        }
     }
 
     private lateinit var input: Input
@@ -46,6 +52,107 @@ class TrackerSensorTest : TrackingFixture() {
         return Tracker(context, this, cp, mic) { prefs, _, emit ->
             Input(prefs, emit).also { input = it }
         }.also { it.start(false) }
+    }
+
+    @Test fun anOptedInFlipClosesTheStreamAndRestartsWithFreshReadingsAfterFiveMinutes() = runBlocking {
+        val run = Running(now() - 7 * MINUTE, Preferences(flipPause = true), clock = context.timebase())
+        val pause = run.start + MINUTE
+        val deadline = pause + 5 * MINUTE
+        tracker(run).use { engine ->
+            val first = input
+            first.movement(false)
+            first.flip()
+            assertTrue(engine.checkPause(pause))
+            assertFalse(first.running)
+            assertEquals(deadline, engine.run.resumeAt)
+            assertEquals(engine.run, store.checkpoint()?.run)
+            assertFalse(engine.checkPause(deadline - 1))
+            assertNull(engine.tick(deadline - 1).signals.movement)
+            assertEquals(0L, engine.run.clockShift)
+            assertTrue(engine.checkPause(deadline))
+            assertFalse(engine.checkPause(deadline))
+            assertNotSame(first, input)
+            assertTrue(input.running)
+            assertFalse(first.running)
+            assertNull(input.window.signals().movement)
+            input.movement(false)
+            val result = requireNotNull(engine.finish(false, deadline + MINUTE))
+            assertEquals(listOf(Phase.MOVING, Phase.PAUSED, Phase.QUIET), result.samples.map { it.phase })
+            assertEquals(listOf(60, 300, 60), result.samples.map { it.seconds })
+            assertEquals(listOf(EventType.START, EventType.PAUSE, EventType.RESUME, EventType.STOP), result.events.map { it.type })
+            assertEquals("Phone flipped · 5 min pause", result.events[1].note)
+            assertEquals(300, result.pausedSeconds())
+            assertEquals(60, result.night.sleepSec)
+            assertEquals(0, result.night.unknownSec)
+            assertEquals(result, store.session(run.id))
+        }
+    }
+
+    @Test fun aDelayedSensorUpdateDoesNotInventAWallClockChange() = runBlocking {
+        val run = Running(now() - 3 * MINUTE, Preferences(), clock = context.timebase())
+        tracker(run).use { engine ->
+            val sampledAt = run.start + MINUTE
+            input.movement(false)
+            val delayed = engine.tick(sampledAt)
+            assertEquals(0L, engine.run.clockShift)
+            assertEquals(60, delayed.recent.single().seconds)
+            assertEquals(listOf(EventType.START), delayed.markers.map { it.type })
+            assertEquals(run, store.checkpoint()?.run)
+            assertNull(engine.finish(true, engine.time()))
+        }
+    }
+
+    @Test fun flipsAreIgnoredByDefaultAndAnAlarmGestureCannotPauseTheNight() = runBlocking {
+        val run = Running(now() - MINUTE, Preferences(), clock = context.timebase())
+        tracker(run).use { engine ->
+            input.flip()
+            assertFalse(engine.checkPause(now()))
+            assertTrue(input.running)
+            engine.finish(true, now())
+        }
+        val control = run.copy(id = newId(), prefs = Preferences(flipPause = true))
+        tracker(control).use { engine ->
+            val snooze = requireNotNull(Alarm().followUp(now(), true))
+            clock.schedule(snooze)
+            input.flip()
+            assertFalse(engine.checkPause(now()))
+            assertTrue(input.running)
+            assertEquals(snooze.id, clock.book.planned?.alarm?.id)
+            clock.remove(snooze.id)
+            assertFalse(engine.checkPause(now()))
+            val dismissal = now()
+            engine.mark(EventType.DISMISS, dismissal)
+            input.flip()
+            assertFalse(engine.checkPause(dismissal + 5000))
+            assertFalse(engine.checkPause(dismissal + 5001))
+            input.flip()
+            assertTrue(engine.checkPause(dismissal + 5001))
+            assertTrue(engine.run.paused)
+            assertFalse(input.running)
+            assertNull(engine.finish(true, dismissal + 5001))
+        }
+    }
+
+    @Test fun aLateResumeLeavesTheDelayUnmeasuredAndTheScheduledPauseIntact() = runBlocking {
+        val run = Running(now() - 12 * MINUTE, Preferences(), clock = context.timebase())
+        tracker(run).use { engine ->
+            val pause = run.start + MINUTE
+            val deadline = pause + 5 * MINUTE
+            input.movement(false)
+            assertTrue(engine.pause(pause, 5))
+            assertFalse(engine.pause(pause + 1000, revision = 0))
+            engine.mark(EventType.NOTE, deadline + MINUTE, "Late marker")
+            assertTrue(engine.checkPause(deadline + 5 * MINUTE))
+            input.movement(false)
+            val stored = requireNotNull(engine.finish(false, deadline + 6 * MINUTE))
+            assertEquals(300, stored.pausedSeconds())
+            assertEquals(300, stored.night.unknownSec)
+            assertEquals(120, stored.night.sleepSec)
+            assertEquals(300, stored.samples.single { it.phase == Phase.PAUSED }.seconds)
+            assertEquals(deadline, stored.events.single { it.type == EventType.RESUME }.at)
+            assertEquals(deadline + 5 * MINUTE, stored.events.single { it.type == EventType.GAP }.at)
+            assertEquals(stored.events.sortedBy { it.at }, stored.events)
+        }
     }
 
     @Test fun consentControlsRecordingsAndLateCallbacksCannotCrossAPause() = runBlocking {

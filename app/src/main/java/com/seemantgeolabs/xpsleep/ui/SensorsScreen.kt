@@ -37,6 +37,11 @@ fun SensorsScreen(vm: SleepModel, active: Boolean) {
         Section("Phone sensors")
         Toggle("Phone motion", p.motion, "Place the phone on the mattress near you. Keep it clear of pillows and blankets.",
             Icons.Rounded.Vibration) { value -> vm.settings { it.copy(motion = value) } }
+        Toggle("Flip to pause", p.motion && p.flipPause, if (p.motion)
+            "Turn the phone over and leave it flat to pause tracking for 5 minutes. Alarms still ring."
+            else "Turn on Phone motion to use this gesture.", Icons.Rounded.ScreenRotation, enabled = p.motion) { on ->
+            vm.settings { it.copy(flipPause = on) }
+        }
         Toggle("Room light", p.light, "Record ambient brightness in lux when available.",
             Icons.Rounded.LightMode) { value -> vm.settings { it.copy(light = value) } }
         Toggle("Notice unlocks", p.detectUnlock, "Mark phone unlocks as awake during tracking.",

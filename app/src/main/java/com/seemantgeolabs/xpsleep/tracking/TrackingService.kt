@@ -77,13 +77,20 @@ class TrackingService : Service() {
     @Volatile private var tracker: Tracker? = null
     @Volatile private var waiting: BedtimeWatch? = null
     private var timer: Job? = null
+    private val resumeTimer by lazy { ResumeTimer(this) }
     private lateinit var battery: BatteryMonitor
     private var lock: PowerManager.WakeLock? = null
     private var types = 0
     private var stopping = false
-    private val unlock = object : BroadcastReceiver() {
+    private val phoneEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            launchSafe { tracker?.mark(EventType.UNLOCK) }
+            launchSafe {
+                val engine = tracker ?: return@launchSafe
+                when (intent.action) {
+                    Intent.ACTION_USER_PRESENT -> engine.mark(EventType.UNLOCK)
+                    Intent.ACTION_TIME_CHANGED -> update(engine)
+                }
+            }
         }
     }
 
@@ -91,7 +98,8 @@ class TrackingService : Service() {
         super.onCreate()
         channels()
         battery = BatteryMonitor(this) { reading -> launchSafe { onBattery(reading) } }
-        ContextCompat.registerReceiver(this, unlock, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val actions = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_TIME_CHANGED) }
+        ContextCompat.registerReceiver(this, phoneEvents, actions, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private fun onBattery(reading: Battery) {
@@ -164,9 +172,14 @@ class TrackingService : Service() {
     private fun action(current: Tracker, intent: Intent) {
         val value = intent.getStringExtra("value").orEmpty()
         when (intent.action) {
+            ResumeTimer.CHECK -> {
+                if (intent.getIntExtra("revision", -1) == current.run.pauseRevision) update(current)
+                return
+            }
             PAUSE -> {
-                if (intent.getIntExtra("revision", -1) != current.run.pauseRevision) return
-                current.pause(current.time())
+                val minutes = if (value.isEmpty()) 0 else value.toIntOrNull() ?: return
+                if (!current.pause(current.time(), minutes, intent.getIntExtra("revision", -1))) return
+                resumeTimer.set(current.run)
                 managePower(current.run)
             }
             MARK -> current.mark(EventType.NOTE, note = value)
@@ -239,13 +252,16 @@ class TrackingService : Service() {
         val engine = Tracker(this, scope, checkpoint, mic)
         tracker = engine
         engine.start(resumed, battery.current)
+        val changed = engine.checkPause(engine.time())
+        resumeTimer.set(engine.run)
         managePower(engine.run)
-        if (engine.run.savingPower != run.savingPower) foreground(engine.run)
+        val snapshot = engine.tick(engine.time())
+        if (changed || engine.run.savingPower != run.savingPower || engine.run.clockShift != run.clockShift) foreground(engine.run)
         notifications().cancel(BED_ID)
         if (!resumed && run.prefs.autoSound && !run.auto && !engine.run.savingPower && SoundService.current.value == null) {
             runCatching { SoundService.start(this, run.prefs) }
         }
-        live.value = engine.tick(engine.time())
+        live.value = snapshot
         SleepWidget.refresh(this)
         runTimer(engine)
     }
@@ -284,7 +300,9 @@ class TrackingService : Service() {
     private fun runTimer(engine: Tracker) {
         timer = scope.launch {
             while (isActive) {
-                delay(if (engine.run.needsSensors) 1000 else 5000)
+                val interval = if (engine.run.needsSensors) 1000L else 5000L
+                val remaining = engine.run.resumeElapsed?.minus(SystemClock.elapsedRealtime())
+                delay(remaining?.coerceIn(1L, interval) ?: interval)
                 launchSafe { update(engine) }.join()
             }
         }
@@ -295,8 +313,14 @@ class TrackingService : Service() {
         val at = engine.time()
         if (engine.shouldFinish(at)) return finish(false)
         val shift = engine.run.clockShift
+        val changed = engine.checkPause(at)
+        if (changed) {
+            resumeTimer.set(engine.run)
+            managePower(engine.run)
+        }
         live.value = engine.tick(at)
-        if (shift != engine.run.clockShift) foreground(engine.run)
+        if (changed || shift != engine.run.clockShift) foreground(engine.run)
+        if (changed) SleepWidget.refresh(this)
     }
 
     private fun canAutoStart(prefs: Preferences, alreadyActive: Boolean, smart: Boolean): Boolean {
@@ -352,6 +376,7 @@ class TrackingService : Service() {
         val label = when {
             run == null -> "Starting sleep tracking"
             run.savingPower -> "Saving battery · sensors off"
+            run.resumeAt != null -> "Paused · resumes in"
             run.paused && run.prefs.timerOnly -> "Sleep timer paused"
             run.paused -> "Tracking paused"
             run.prefs.timerOnly -> "Sleep timer running"
@@ -364,7 +389,8 @@ class TrackingService : Service() {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         if (run != null) {
             fun command(action: String) = PendingIntent.getService(this, action.hashCode(), control(this, action, run), PI_FLAGS)
-            note.setWhen(run.start + run.clockShift).setUsesChronometer(true)
+            note.setWhen((run.resumeAt ?: run.start) + run.clockShift).setUsesChronometer(true)
+                .setChronometerCountDown(run.resumeAt != null)
                 .addAction(0, if (run.paused) "Resume" else "Pause", command(PAUSE))
                 .addAction(0, "I’m awake", command(AWAKE)).addAction(0, "End & save", command(STOP))
         }
@@ -375,6 +401,7 @@ class TrackingService : Service() {
         stopping = true
         val engine = tracker ?: return
         timer?.cancel()
+        resumeTimer.close()
         val result = engine.finish(discard, engine.time())
         tracker = null
         SoundService.stop(this)
@@ -390,9 +417,10 @@ class TrackingService : Service() {
 
     override fun onDestroy() {
         battery.close()
-        runCatching { unregisterReceiver(unlock) }
+        runCatching { unregisterReceiver(phoneEvents) }
         scope.cancel()
         clearWait()
+        resumeTimer.close()
         tracker?.close()
         if (live.value.starting || live.value.waiting != null) live.value = Live()
         if (live.value.running != null) live.value = Live(error = "Tracking stopped. Your saved readings are available.")

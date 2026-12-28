@@ -2,8 +2,8 @@ package com.seemantgeolabs.xpsleep.core
 
 /** Snapshot only settings that this session is allowed to use. */
 fun Preferences.forSession(nap: Boolean, auto: Boolean, smart: Boolean): Preferences = when {
-    timerOnly -> withoutOptionalSensors().copy(motion = false, light = false, detectUnlock = false, delayMin = 0, lucidMin = 0)
-    auto -> withoutOptionalSensors().copy(motion = true, delayMin = if (smart) 0 else delayMin)
+    timerOnly -> withoutOptionalSensors().copy(motion = false, flipPause = false, light = false, detectUnlock = false, delayMin = 0, lucidMin = 0)
+    auto -> withoutOptionalSensors().copy(motion = true, flipPause = motion && flipPause, delayMin = if (smart) 0 else delayMin)
     nap -> copy(delayMin = 0, lucidMin = 0)
     else -> this
 }

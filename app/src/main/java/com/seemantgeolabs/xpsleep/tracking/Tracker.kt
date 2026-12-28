@@ -67,7 +67,8 @@ internal class Tracker(
     }
 
     private fun checkClock(at: Long) {
-        val shift = run.clockChange(at, now()) ?: return
+        // Read both clocks together. The timestamp of a delayed sensor update can be much older.
+        val shift = run.clockChange(time(), now()) ?: return
         val delta = shift - run.clockShift
         run = run.copy(clockShift = shift)
         val direction = if (delta < 0) "back" else "forward"
@@ -81,16 +82,10 @@ internal class Tracker(
             val at = time().coerceAtLeast(cursor)
             if (run.needsSensors && at - cursor > 5000) mark(EventType.GAP, at)
             store.append(run)
-            cursor = if (run.paused) pausedCursor() else at
+            cursor = at
         } else add(Event(run.start, EventType.START, battery = battery))
         updateBattery(reading, starting = true)
         connect()
-    }
-
-    private fun pausedCursor(): Long {
-        val pause = events.lastOrNull { it.type == EventType.PAUSE }?.at ?: return cursor
-        val last = samples.lastOrNull()?.let { it.at + it.seconds * 1000 } ?: run.start
-        return maxOf(pause, last)
     }
 
     fun updateBattery(reading: Battery?, starting: Boolean = false) {
@@ -122,6 +117,7 @@ internal class Tracker(
             }
         }
         hub = sensors
+        if (run.detectFlip) sensors.window.watchFlips()
         sensors.start()
         if (run.prefs.usesMic && !allowMic) sensors.window.micStatus = "Microphone off for this session"
     }
@@ -189,13 +185,39 @@ internal class Tracker(
         add(Event(at, type, note.limitedTo(1000), wake = wake))
     }
 
-    fun pause(at: Long) {
+    fun pause(at: Long, minutes: Int = 0, revision: Int = run.pauseRevision, flipped: Boolean = false): Boolean {
+        val next = run.changePause(at, minutes, revision) ?: return false
+        val transition = run.pauseEnd(at)
+        val details = when {
+            flipped -> "Phone flipped · $minutes min pause"
+            minutes > 0 -> "Timed pause · $minutes min"
+            run.resumeDue(at) -> "Timed pause ended"
+            else -> ""
+        }
         flush(at, force = true)
-        run = run.copy(paused = !run.paused, pauseRevision = run.pauseRevision + 1)
+        val type = if (next.paused) EventType.PAUSE else EventType.RESUME
+        val changes = buildList {
+            if (events.size < MAX_EVENTS) add(Event(transition, type, details))
+            if (at - transition > 5000 && next.needsSensors && events.size + size < MAX_EVENTS) {
+                add(Event(at, EventType.GAP, "Tracking resumed late"))
+            }
+        }
+        store.append(next, events = changes)
+        events += changes
+        run = next
         cursor = at
-        store.append(run)
         if (run.paused) disconnect() else connect()
-        mark(if (run.paused) EventType.PAUSE else EventType.RESUME, at)
+        return true
+    }
+
+    fun checkPause(at: Long): Boolean {
+        if (run.resumeDue(at)) return pause(at)
+        if (hub?.window?.takeFlip() != true) return false
+        // A flip used to snooze an alarm must not pause sleep tracking as well.
+        val book = alarms.book
+        if (book.ringing.isNotEmpty() || book.wakeDue(now()) || book.alarms.any { it.kind == AlarmKind.SNOOZE }) return false
+        if (events.any { it.type in wakeEvents && at - it.at in 0..5000 }) return false
+        return pause(at, FLIP_PAUSE_MIN, flipped = true)
     }
 
     fun updateTags(text: String) {
@@ -211,7 +233,10 @@ internal class Tracker(
     }
 
     private fun flush(at: Long, force: Boolean = false) {
-        if (run.paused && force && !run.prefs.timerOnly) savePause(at)
+        if (force) for (interval in run.pendingPause(at, samples, events)) {
+            store.append(run, interval)
+            samples += interval
+        }
         if (!run.needsSensors) return
         val elapsed = ((at - cursor) / 1000).toInt()
         if (elapsed < 1 || (!force && elapsed < 30)) return
@@ -229,17 +254,6 @@ internal class Tracker(
         samples += data
         cursor += seconds * 1000
         if (!force) smartActions(at)
-    }
-
-    /** The elapsed clock includes deep sleep, so a deliberate pause needs no CPU wake lock. */
-    private fun savePause(at: Long) {
-        while (at - cursor >= 1000 && samples.size < MAX_SAMPLES) {
-            val seconds = minOf(86_400L, (at - cursor) / 1000).toInt()
-            val data = Sample(cursor, seconds, Phase.PAUSED)
-            store.append(run, data)
-            samples += data
-            cursor += seconds * 1000L
-        }
     }
 
     private fun smartActions(at: Long) {
@@ -285,7 +299,7 @@ internal class Tracker(
             add(Event(at, EventType.STOP, battery = battery))
         }
         disconnect()
-        val session = if (discard) null else Analysis.finish(run, at, samples, events.sortedBy { it.at })
+        val session = if (discard) null else Analysis.finish(run, at, samples, events)
         store.end(run.id, session)
         run.napAlarmId?.let { alarms.finishNap(it, discard) }
         return session

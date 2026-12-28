@@ -54,6 +54,7 @@ data class Preferences(
     val timerOnly: Boolean = false,
     val batteryReserve: Int = 10,
     val motion: Boolean = true,
+    val flipPause: Boolean = false,
     val light: Boolean = true,
     val detectUnlock: Boolean = true,
     val sensitivity: Int = 50,
@@ -380,4 +381,6 @@ data class Running(
     val pauseRevision: Int = 0,
     /** Only the session that set a goal alarm can wake it early. Its deadline survives the session. */
     val goalAlarmId: String? = null,
+    /** End of a timed pause, on the session's original clock. Null means the user resumes manually. */
+    val resumeAt: Long? = null,
 )

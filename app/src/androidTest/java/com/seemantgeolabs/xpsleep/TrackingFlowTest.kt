@@ -17,6 +17,7 @@ import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.*
 import com.seemantgeolabs.xpsleep.tracking.Live
 import com.seemantgeolabs.xpsleep.tracking.TrackingService
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -25,8 +26,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
 
+/** Queue UI work on the test clock. An unconfined collector can run layout on a service worker. */
+internal fun appRule() = createAndroidComposeRule<MainActivity>(effectContext = StandardTestDispatcher())
+
 abstract class TrackingFixture {
-    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+    @get:Rule val ui = appRule()
     protected val instrument get() = InstrumentationRegistry.getInstrumentation()
     protected val context get() = instrument.targetContext
     protected val store get() = SleepStore.get(context)

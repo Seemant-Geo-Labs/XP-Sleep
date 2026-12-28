@@ -275,12 +275,12 @@ class SleepModel(app: Application, private val saved: SavedStateHandle) : Androi
             require(current.running == null && !current.starting) { "Tracking is already running." }
             val cp = requireNotNull(store.checkpoint())
             require(cp.run == expected) { "The session changed. Check the current session and try again." }
-            val at = if (cp.run.prefs.timerOnly) {
+            val result = if (discard) null else {
                 val elapsed = android.os.SystemClock.elapsedRealtime()
-                val currentTime = context.timebase().resume(cp.run.clock, elapsed, cp.lastTime).at(elapsed)
-                cp.run.stopAt(currentTime, cp.lastTime)
-            } else cp.lastTime
-            val result = if (discard) null else Analysis.finish(cp.run, at, cp.samples, cp.events)
+                val last = cp.lastTime
+                val at = context.timebase().resume(cp.run.clock, elapsed, last).at(elapsed)
+                Analysis.finish(cp.run, cp.run.recoveryStop(at, last), cp.samples, cp.events)
+            }
             store.end(cp.run.id, result)
             cp.run.napAlarmId?.let { clock.finishNap(it, discard) }
             saved = result?.night?.id

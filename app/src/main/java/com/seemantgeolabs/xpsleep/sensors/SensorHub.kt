@@ -56,6 +56,8 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     private var lastOxygen = 0L
     private var lastDb = 0L
     private var motion = 0
+    private var flip: FlipDetector? = null
+    private var flipped = false
     private var echo: Echo? = null
     private var heart = 0
     private var oxygen = 0
@@ -79,8 +81,21 @@ class SensorWindow(private val echoCounter: EchoCounter? = null) {
     @Volatile var oxygenStatus = ""
     @Volatile var lightStatus = ""
 
+    /** Reuse the motion stream. No extra listener stays registered while tracking is paused. */
+    @Synchronized internal fun watchFlips() {
+        flip = FlipDetector()
+        flipped = false
+    }
+
+    @Synchronized internal fun takeFlip(): Boolean {
+        if (!flipped) return false
+        watchFlips()
+        return true
+    }
+
     @Synchronized fun acceleration(x: Double, y: Double, z: Double, elapsed: Long = SystemClock.elapsedRealtime()) {
         if (!x.isFinite() || !y.isFinite() || !z.isFinite()) return
+        if (flip?.update(elapsed, z.toFloat()) == true) flipped = true
         evidence.motion(elapsed)
         if (lastMotion == 0L || elapsed - lastMotion > 3000) {
             gx = x; gy = y; gz = z

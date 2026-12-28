@@ -239,10 +239,10 @@ private fun RestoreConsent(info: BackupInfo, options: RestoreOptions, sensors: (
         if (options.sensors && p.clips) Toggle("Record new audio clips", options.recordClips,
             "Clips can contain conversations. Get permission from everyone nearby first.", onChange = clips)
     }
-    val scheduled = p.autoTrack || p.autoSound || p.bedside.autoOpen || p.lucidMin > 0 ||
+    val scheduled = p.autoTrack || p.autoSound || p.bedside.autoOpen || p.flipPause || p.lucidMin > 0 ||
         p.alarmDefaults.options.smartStart || p.nudge && options.sensors
     if (options.preferences && scheduled || options.alarms && info.alarms.any { it.options.smartStart }) {
         Toggle("Restore automatic starts", options.automation,
-            "Allow saved settings to start tracking, wind-down sounds, the bedside clock, snore cues or dream cues.", onChange = automation)
+            "Allow saved settings for automatic tracking, wind-down sounds, the bedside clock, flip to pause, snore cues and dream cues.", onChange = automation)
     }
 }

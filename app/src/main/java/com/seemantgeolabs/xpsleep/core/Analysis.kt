@@ -65,9 +65,10 @@ object Analysis {
 
     fun finish(run: Running, end: Long, input: List<Sample>, markers: List<Event>): Session {
         val stop = end.coerceIn(run.start + 1000, run.start + MAX_NIGHT)
-        val events = markers.filter { it.at in run.start..stop }
+        val events = run.finishedMarkers(stop, markers)
         if (run.prefs.timerOnly) return run.timerResult(stop, events)
-        val samples = input.filter { it.at >= run.start && it.at + it.seconds * 1000 <= stop + 999 }
+        val samples = input.filterTo(mutableListOf()) { it.at >= run.start && it.at + it.seconds * 1000 <= stop + 999 }
+        samples += run.pendingPause(stop, samples, markers)
         val total = ((stop - run.start) / 1000).toInt()
         val known = samples.filter { it.phase != Phase.UNKNOWN }.sumOf { it.seconds }.coerceAtMost(total)
         val firstRest = samples.indexOfFirst { it.phase == Phase.STILL || it.phase == Phase.QUIET }

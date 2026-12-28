@@ -24,6 +24,7 @@ internal val topics = listOf(
     Topic(Page.SENSORS, "Timer only", "without sensors manual confirm"),
     Topic(Page.SENSORS, "Battery reserve", "pause low power saving unplugged"),
     Topic(Page.SENSORS, "Phone sensors", "motion movement mattress room light lux notice unlocks"),
+    Topic(Page.SENSORS, "Flip to pause", "motion turn phone over five minutes timed pause tracking resume"),
     Topic(Page.SENSORS, "Sonar", "contactless echo breathing respiration frequency carrier ultrasound 18 19 20 khz"),
     Topic(Page.SENSORS, "Analyze sounds", "microphone noise night audio clips record snore snoring categories sensitivity speech cough"),
     Topic(Page.SENSORS, "Bluetooth sensor", "find ble band strap heart rate pulse hr hrv rr rmssd oxygen spo2 add oximeter"),

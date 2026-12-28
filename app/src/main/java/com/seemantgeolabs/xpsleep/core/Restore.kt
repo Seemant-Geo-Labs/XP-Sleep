@@ -13,7 +13,7 @@ data class RestoreOptions(
     fun restoredPreferences(saved: Preferences): Preferences {
         require(preferences)
         val safe = if (sensors) saved.copy(clips = saved.clips && recordClips) else saved.withoutOptionalSensors()
-        return if (automation) safe else safe.copy(autoTrack = false, autoSound = false, lucidMin = 0, nudge = false,
+        return if (automation) safe else safe.copy(autoTrack = false, autoSound = false, flipPause = false, lucidMin = 0, nudge = false,
             alarmDefaults = safe.alarmDefaults.withoutAutoStart(), bedside = safe.bedside.copy(autoOpen = false))
     }
 
