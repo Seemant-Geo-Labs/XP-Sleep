@@ -1,10 +1,8 @@
 package com.seemantgeolabs.xpsleep.core
 
-/** Only the first step can require a saved QR code or NFC tag. */
+/** Only the first step can require a saved code or tag. */
 internal const val MAX_EXTRA_TASKS = 2
-internal val additionalTasks = listOf(
-    Challenge.MATH, Challenge.MEMORY, Challenge.SHAKE, Challenge.ORDER, Challenge.TYPE, Challenge.RANDOM,
-)
+internal val additionalTasks = Challenge.entries.filter { it != Challenge.NONE && !it.needsScan }
 
 internal val Alarm.tasks: List<Challenge>
     get() = if (challenge == Challenge.NONE) emptyList() else listOf(challenge) + options.extraTasks

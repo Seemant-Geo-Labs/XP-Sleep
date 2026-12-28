@@ -213,7 +213,7 @@ private fun DismissTask(alarm: Alarm, task: Challenge, passed: () -> Unit) {
         Challenge.SHAKE -> ShakeTask(4 * difficulty, passed)
         Challenge.TYPE -> TypeTask(difficulty, passed)
         Challenge.ORDER -> OrderTask(difficulty, passed)
-        Challenge.NFC, Challenge.QR -> {
+        Challenge.NFC, Challenge.QR, Challenge.BARCODE -> {
             var wrong by remember { mutableStateOf(false) }
             ScanTask(challenge) { if (alarm.token == it) passed() else wrong = true }
             if (wrong) Text("No match. Try your saved ${challenge.label}.", color = palette.error)

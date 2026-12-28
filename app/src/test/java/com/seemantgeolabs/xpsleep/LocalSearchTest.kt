@@ -38,6 +38,7 @@ class LocalSearchTest {
         assertEquals("Bluetooth sensor", search("oximeter battery").settings.single().target)
         assertEquals("Bluetooth sensor", search("skin contact").settings.single().target)
         assertEquals("Dismissal task", search("qr").settings.single().target)
+        assertEquals("Dismissal task", search("scan barcode").settings.single().target)
         assertEquals("Score and trends", search("cutoff").settings.single().target)
         assertEquals("Spreadsheet", search("export csv").settings.single().target)
         assertEquals(Page.DATA, search("Sleep as Android").settings.single().page)

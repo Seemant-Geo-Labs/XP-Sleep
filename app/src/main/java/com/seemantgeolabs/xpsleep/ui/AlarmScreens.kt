@@ -279,7 +279,7 @@ private fun AlarmSave(vm: SleepModel, a: Alarm, expected: Alarm?, defaults: Bool
 
 private fun validateAlarm(a: Alarm) = when {
     a.tone == Tone.LOCAL && a.audioUri.isBlank() -> "Choose an audio file first."
-    a.challenge in setOf(Challenge.NFC, Challenge.QR) && a.token.isBlank() -> "Scan your code or tag first."
+    a.challenge.needsScan && a.token.isBlank() -> "Scan your code or tag first."
     a.enabled && a.days == 0 && a.date != null && a.next(now()) == null -> "Choose a future date or select Next occurrence."
     else -> ""
 }
@@ -373,9 +373,14 @@ fun TaskSettings(a: Alarm, change: (Alarm) -> Unit) {
     Choices(Challenge.entries, a.challenge, { it.label }) {
         if (it != a.challenge) change(a.firstTask(it))
     }
-    if (a.challenge == Challenge.QR || a.challenge == Challenge.NFC) {
+    if (a.challenge.needsScan) {
         if (a.token.isEmpty()) {
-            Hint("Scan a ${a.challenge.label} you can reach in the morning. Only a fingerprint is saved.")
+            val item = when (a.challenge) {
+                Challenge.BARCODE -> "Choose an EAN, UPC, Code 39 or Code 128 label."
+                Challenge.NFC -> "Choose an NFC tag."
+                else -> "Choose a QR code."
+            }
+            Hint("$item Keep it within safe reach in the morning. XP-Sleep saves only a fingerprint.")
             Gap()
             ScanTask(a.challenge) { change(a.copy(token = it)) }
         } else ListRow(Icons.Rounded.CheckCircle, "Saved · ${a.challenge.label}", "Tap to scan again") { change(a.copy(token = "")) }

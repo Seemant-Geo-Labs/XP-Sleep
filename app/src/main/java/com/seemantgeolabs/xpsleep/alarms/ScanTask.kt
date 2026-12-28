@@ -10,7 +10,6 @@ import android.media.ImageReader
 import android.nfc.NfcAdapter
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Base64
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,66 +23,78 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.qrcode.QRCodeReader
 import com.seemantgeolabs.xpsleep.core.Challenge
+import com.seemantgeolabs.xpsleep.core.ScanCode
 import com.seemantgeolabs.xpsleep.sensors.granted
 import com.seemantgeolabs.xpsleep.ui.*
 import java.io.Closeable
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Compare only the code or tag fingerprint. Never follow scanned links or store the raw payload. */
-private fun fingerprint(data: ByteArray): String =
-    Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(data), Base64.NO_WRAP)
-
 @Composable
-fun ScanTask(kind: Challenge, match: (String) -> Unit) {
-    val activity = requireNotNull(LocalActivity.current)
-    val current by rememberUpdatedState(match)
-    var error by remember { mutableStateOf("") }
-    if (kind == Challenge.NFC) {
-        Hint("Hold your phone against the NFC tag. Some phones require unlocking first.")
-        LifecycleResumeEffect(activity) {
-            val nfc = NfcAdapter.getDefaultAdapter(activity)
-            if (nfc == null || !nfc.isEnabled) error = "NFC is off or unavailable on this device."
-            else {
-                error = ""
-                val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or
-                    NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
-                nfc.enableReaderMode(activity, { tag ->
-                    if (tag.id.isNotEmpty()) activity.runOnUiThread { current(fingerprint(tag.id)) }
-                }, flags, null)
-            }
-            onPauseOrDispose { runCatching { nfc?.disableReaderMode(activity) } }
-        }
-    } else {
-        var access by remember { mutableStateOf(activity.granted(Manifest.permission.CAMERA)) }
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { access = it }
-        if (!access) Secondary("Allow camera", null) { permission.launch(Manifest.permission.CAMERA) }
-        else {
-            val texture = remember { TextureView(activity) }
-            AndroidView({ texture }, Modifier.fillMaxWidth().height(220.dp).clip(MaterialTheme.shapes.medium))
-            LifecycleResumeEffect(texture) {
-                val scan = QrCamera(activity, texture,
-                    { token -> activity.runOnUiThread { current(token) } },
-                    { activity.runOnUiThread { error = "Camera unavailable. Check camera access." } })
-                scan.start()
-                onPauseOrDispose { scan.close() }
-            }
-            Hint("Center the QR code in the camera view.")
-        }
-    }
-    if (error.isNotEmpty()) Hint(error, color = palette.error)
+fun ScanTask(kind: Challenge, match: (String) -> Unit) = key(kind) {
+    if (kind == Challenge.NFC) ScanTag(match) else ScanCamera(kind, match)
 }
 
-private class QrCamera(
-    private val context: Context, private val preview: TextureView,
+@Composable
+private fun ScanTag(match: (String) -> Unit) {
+    val activity = requireNotNull(LocalActivity.current)
+    val current by rememberUpdatedState(match)
+    var unavailable by remember { mutableStateOf(false) }
+    Hint("Hold your phone against the NFC tag. Some phones require unlocking first.")
+    LifecycleResumeEffect(activity) {
+        var active = true
+        val nfc = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
+        unavailable = runCatching {
+            check(nfc != null && nfc.isEnabled)
+            val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK
+            nfc.enableReaderMode(activity, { tag ->
+                val token = ScanCode.tag(tag.id)
+                if (token != null) activity.runOnUiThread { if (active) current(token) }
+            }, flags, null)
+        }.isFailure
+        onPauseOrDispose {
+            active = false
+            runCatching { nfc?.disableReaderMode(activity) }
+        }
+    }
+    if (unavailable) Hint("NFC is off or unavailable on this device.", color = palette.error)
+}
+
+@Composable
+private fun ScanCamera(kind: Challenge, match: (String) -> Unit) {
+    val activity = requireNotNull(LocalActivity.current)
+    val current by rememberUpdatedState(match)
+    var unavailable by remember { mutableStateOf(false) }
+    var access by remember(activity, LocalClockRevision.current) { mutableStateOf(activity.granted(Manifest.permission.CAMERA)) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { access = it }
+    if (!access) {
+        Secondary("Allow camera", null) { permission.launch(Manifest.permission.CAMERA) }
+        return
+    }
+    val texture = remember(activity) { TextureView(activity) }
+    AndroidView({ texture }, Modifier.fillMaxWidth().height(220.dp).clip(MaterialTheme.shapes.medium))
+    LifecycleResumeEffect(texture, kind) {
+        var active = true
+        unavailable = false
+        val scan = CodeCamera(activity, texture, kind,
+            { token -> activity.runOnUiThread { if (active) current(token) } },
+            { activity.runOnUiThread { if (active) unavailable = true } })
+        scan.start()
+        onPauseOrDispose {
+            active = false
+            scan.close()
+        }
+    }
+    if (unavailable) Hint("Camera unavailable. Check camera access.", color = palette.error)
+    else Hint(if (kind == Challenge.QR) "Center the QR code in the camera view." else "Fit the entire barcode in the camera view.")
+}
+
+private class CodeCamera(
+    private val context: Context, private val preview: TextureView, private val kind: Challenge,
     private val onResult: (String) -> Unit, private val error: () -> Unit,
 ) : TextureView.SurfaceTextureListener, Closeable {
-    private val thread = HandlerThread("XP QR").apply { start() }
+    private val thread = HandlerThread("XP code scanner").apply { start() }
     private val handler = Handler(thread.looper)
     private val closed = AtomicBoolean()
     private var camera: CameraDevice? = null
@@ -144,11 +155,19 @@ private class QrCamera(
             if (t - last < 250) return
             last = t
             val plane = it.planes[0]
+            if (plane.pixelStride != 1) return
             val buffer = plane.buffer
-            val data = ByteArray(buffer.remaining()).also { bytes -> buffer.get(bytes) }
-            val source = PlanarYUVLuminanceSource(data, plane.rowStride, it.height, 0, 0, it.width, it.height, false)
-            val text = runCatching { QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source))).text }.getOrNull()
-            if (!text.isNullOrEmpty() && !closed.get()) onResult(fingerprint(text.toByteArray()))
+            val data = ByteArray(buffer.remaining())
+            val token = try {
+                buffer.get(data)
+                ScanCode.camera(kind, data, it.width, it.height, plane.rowStride)
+            } catch (_: RuntimeException) {
+                error()
+                null
+            } finally {
+                data.fill(0)
+            }
+            if (token != null && !closed.get()) onResult(token)
         }
     }
 

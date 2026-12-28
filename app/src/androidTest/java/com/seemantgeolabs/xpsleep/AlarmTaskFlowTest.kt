@@ -179,7 +179,7 @@ class AlarmTaskFlowTest : TrackingFixture() {
     }
 
     @Test fun motionRandomAndScanTestsCanAlwaysBeStoppedWithoutChangingTheSchedule() {
-        for (task in listOf(Challenge.SHAKE, Challenge.RANDOM, Challenge.QR, Challenge.NFC)) {
+        for (task in listOf(Challenge.SHAKE, Challenge.RANDOM, Challenge.QR, Challenge.BARCODE, Challenge.NFC)) {
             test(task)
             if (task == Challenge.SHAKE) waitFor("Shake gently · 0 / 8")
             if (task == Challenge.NFC) waitFor("Hold your phone against the NFC tag. Some phones require unlocking first.")

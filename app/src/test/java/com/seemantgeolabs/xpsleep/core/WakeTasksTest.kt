@@ -42,7 +42,7 @@ class WakeTasksTest {
     }
 
     @Test fun rejectUnplayableImportedSequences() {
-        val noFollowUp = setOf(Challenge.QR, Challenge.NFC, Challenge.NONE)
+        val noFollowUp = setOf(Challenge.QR, Challenge.NFC, Challenge.BARCODE, Challenge.NONE)
         assertEquals(Challenge.entries - noFollowUp, additionalTasks)
         for (second in additionalTasks) {
             val one = alarm.copy(options = options.copy(extraTasks = listOf(second)))

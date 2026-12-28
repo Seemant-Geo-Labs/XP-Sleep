@@ -114,8 +114,9 @@ class ConfigurationTest {
         }
         local.copy(audioUri = "content://source/audio%20track.wav").checked()
         invalid { alarm.copy(parent = "?").checked() }
-        for (challenge in listOf(Challenge.NFC, Challenge.QR)) {
+        for (challenge in listOf(Challenge.NFC, Challenge.QR, Challenge.BARCODE)) {
             invalid { alarm.copy(challenge = challenge).checked() }
+            invalid { alarm.copy(challenge = challenge, token = "   ").checked() }
             alarm.copy(challenge = challenge, token = "x").checked()
         }
     }

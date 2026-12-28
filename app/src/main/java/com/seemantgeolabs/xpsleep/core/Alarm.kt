@@ -8,7 +8,10 @@ import java.time.ZoneId
 @Serializable
 enum class Challenge(val label: String) {
     NONE("Off"), MATH("Math"), MEMORY("Memory"), SHAKE("Shake"), ORDER("Number order"),
-    TYPE("Type a phrase"), RANDOM("Surprise me"), QR("QR code"), NFC("NFC tag")
+    TYPE("Type a phrase"), RANDOM("Surprise me"), QR("QR code"), NFC("NFC tag"), BARCODE("Barcode");
+
+    val usesCamera get() = this == QR || this == BARCODE
+    val needsScan get() = usesCamera || this == NFC
 }
 
 @Serializable
@@ -154,7 +157,7 @@ data class Alarm(
         require(options.beat == WakeBeat.OFF || tone.supportsBeat)
         require(audioUri.length < 2048 && (audioUri.isBlank() || audioUri.startsWith("content://")))
         require(tone != Tone.LOCAL || audioUri.isDocument())
-        require(token.length <= 128 && (challenge !in listOf(Challenge.QR, Challenge.NFC) || token.isNotEmpty()))
+        require(token.length <= 128 && (!challenge.needsScan || token.isNotBlank()))
         require(options.soundDelaySec == 0 || vibrate && options.vibrationDelaySec == 0)
     }
 
