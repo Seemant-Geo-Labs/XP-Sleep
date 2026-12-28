@@ -19,6 +19,7 @@ APKS = ROOT / "app/build/outputs/apk"
 APP = APKS / "debug/app-debug.apk"
 TEST = APKS / "androidTest/debug/app-debug-androidTest.apk"
 SUPPLEMENT = ROOT / "build/device-coverage"
+VOLUME_TIMEOUT = 20
 
 
 def android_sdk() -> Path:
@@ -65,7 +66,8 @@ def _read_volume(target: list[str], stream: str) -> tuple[int, list[str]]:
     for service in (["cmd", "media_session"], ["media"]):
         command = [*target, "shell", *service, "volume", "--stream", stream]
         try:
-            output = subprocess.check_output([*command, "--get"], text=True, stderr=subprocess.STDOUT)
+            output = subprocess.check_output([*command, "--get"], text=True, stderr=subprocess.STDOUT,
+                                             timeout=VOLUME_TIMEOUT)
         except subprocess.CalledProcessError:
             continue
         level = re.search(r"volume is (\d+) in range", output)
@@ -81,11 +83,11 @@ def volume(target: list[str], stream: str) -> int:
 def set_volume(target: list[str], stream: str, level: int) -> None:
     # Some images return success even when the change was rejected. Verify each write.
     subprocess.run([*target, "shell", "cmd", "audio", "set-volume", stream, str(level)],
-                   check=False, stdout=subprocess.DEVNULL)
+                   check=False, stdout=subprocess.DEVNULL, timeout=VOLUME_TIMEOUT)
     actual, command = _read_volume(target, stream)
     if actual == level:
         return
-    subprocess.run([*command, "--set", str(level)], check=False, stdout=subprocess.DEVNULL)
+    subprocess.run([*command, "--set", str(level)], check=False, stdout=subprocess.DEVNULL, timeout=VOLUME_TIMEOUT)
     if volume(target, stream) != level:
         raise RuntimeError(f"Could not set Android stream {stream} to {level}.")
 
@@ -107,7 +109,7 @@ def quiet_audio(target: list[str], requested: bool) -> Iterator[None]:
             try:
                 if volume(target, stream) != level:
                     set_volume(target, stream, level)
-            except (RuntimeError, subprocess.CalledProcessError):
+            except (RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 failures[stream] = level
         if failures:
             raise RuntimeError(f"Restore Android stream volumes manually: {failures}")

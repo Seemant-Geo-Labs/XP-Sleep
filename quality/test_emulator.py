@@ -72,10 +72,11 @@ class DeviceTest(TestCase):
               patch("subprocess.check_output", return_value="volume is 3 in range [0..7]") as read):
             runner.set_volume(TARGET, "4", 3)
             execute.assert_called_once_with([*TARGET, "shell", "cmd", "audio", "set-volume", "4", "3"],
-                                            check=False, stdout=subprocess.DEVNULL)
+                                            check=False, stdout=subprocess.DEVNULL, timeout=20)
             self.assertEqual(1, read.call_count)
             self.assertEqual([*TARGET, "shell", "cmd", "media_session", "volume", "--stream", "4", "--get"],
                              read.call_args.args[0])
+            self.assertEqual(20, read.call_args.kwargs["timeout"])
 
     def test_android_eight_uses_media_when_the_newer_shell_command_is_missing(self) -> None:
         before = "volume is 6 in range [0..7]"
@@ -85,7 +86,9 @@ class DeviceTest(TestCase):
             runner.set_volume(TARGET, "4", 1)
             command = [*TARGET, "shell", "media", "volume", "--stream", "4"]
             self.assertEqual([*command, "--set", "1"], execute.call_args.args[0])
+            self.assertEqual(20, execute.call_args.kwargs["timeout"])
             self.assertEqual([*command, "--get"], read.call_args.args[0])
+            self.assertTrue(all(invocation.kwargs.get("timeout") == 20 for invocation in read.call_args_list))
             self.assertEqual(4, read.call_count)
             read.side_effect = ["Unknown command", before, "Unknown command", before]
             self.assertRaisesRegex(RuntimeError, "stream 4", runner.set_volume, TARGET, "4", 1)
@@ -101,6 +104,13 @@ class DeviceTest(TestCase):
             read.side_effect = [5, 6, subprocess.CalledProcessError(1, "adb"), 1]
             with self.assertRaisesRegex(RuntimeError, r"\{'3': 5\}"), runner.quiet_audio(TARGET, True):
                 set_level.assert_called_with(TARGET, "4", 1)
+            set_level.assert_called_with(TARGET, "4", 6)
+
+    def test_a_stalled_media_service_cannot_prevent_restoring_the_alarm_volume(self) -> None:
+        with patch.object(runner, "volume") as read, patch.object(runner, "set_volume") as set_level:
+            read.side_effect = [5, 6, subprocess.TimeoutExpired("adb", 20), 1]
+            with self.assertRaisesRegex(RuntimeError, r"\{'3': 5\}"), runner.quiet_audio(TARGET, True):
+                self.assertEqual([call(TARGET, "3", 1), call(TARGET, "4", 1)], set_level.call_args_list)
             set_level.assert_called_with(TARGET, "4", 6)
 
     def test_class_and_method_selectors_are_qualified_individually(self) -> None:
