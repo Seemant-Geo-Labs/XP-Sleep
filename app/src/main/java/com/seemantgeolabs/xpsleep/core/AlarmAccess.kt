@@ -6,6 +6,7 @@ enum class AlarmInterruption { ALLOWED, CHECK_PRIORITY, SILENCED }
 enum class AlarmIssue(val message: String) {
     SCHEDULING("This alarm isn’t scheduled. Allow exact alarms."),
     VIBRATION("This alarm uses vibration only. The device has no vibrator. Choose a sound."),
+    DELAY("This device has no vibrator. Sound will start late. Choose Together under Sound and light."),
     MUTED("Your phone’s alarm volume is muted."),
     SILENCED("Do Not Disturb is set to silence alarms."),
     NOTIFICATIONS("Allow alarm notifications and pop-ups to see the alarm."),
@@ -31,6 +32,7 @@ data class AlarmAccess(
         alarm.tone == Tone.SILENT && !vibrator -> AlarmIssue.VIBRATION
         alarm.tone != Tone.SILENT && volume == 0 -> AlarmIssue.MUTED
         interruption == AlarmInterruption.SILENCED -> AlarmIssue.SILENCED
+        !vibrator && alarm.delaySound > 0 -> AlarmIssue.DELAY
         !notifications -> AlarmIssue.NOTIFICATIONS
         !fullScreen -> AlarmIssue.LOCK_SCREEN
         alarm.tone == Tone.LOCAL && alarm.audioUri !in files -> AlarmIssue.AUDIO_FILE

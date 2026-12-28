@@ -72,6 +72,58 @@ class AlarmPlaybackTest {
         assertEquals(0L, backup.delayVibration)
     }
 
+    @Test fun longFadesStartWhenAudioStartsAndNeverDelayTheBackup() {
+        val long = Alarm(fadeSec = 24 * 60, volume = 50, options = WakeOptions(soundDelaySec = 4 * 60))
+        assertEquals(long, json.decodeFromString<Alarm>(json.encodeToString(long)).checked())
+        assertEquals(4 * MINUTE, long.delaySound)
+        assertEquals(24 * MINUTE, long.fadeMillis)
+        assertEquals(0f, long.gainAt(4 * MINUTE - 1), 0f)
+        assertEquals(0.02f, long.gainAt(4 * MINUTE), 0f)
+        assertEquals(0.25f, long.gainAt(16 * MINUTE), 0f)
+        assertEquals(0.50f, long.gainAt(28 * MINUTE), 0f)
+        val short = long.copy(options = long.options.copy(backupAfterMin = 3)).checked()
+        assertEquals(170_000L, short.delaySound)
+        assertEquals(5000L, short.fadeMillis)
+        assertEquals(0.50f, short.gainAt(175_000), 0f)
+        val backup = requireNotNull(short.backup(short.ringDuration))
+        assertEquals(3 * MINUTE, backup.fixed)
+        assertEquals(0L, backup.fadeMillis)
+        assertEquals(1f, backup.gainAt(0), 0f)
+    }
+
+    @Test fun everyPermittedRingLengthKeepsBothSignalsAndAFullVolumeFinish() {
+        for (minutes in 1..30) for (delay in listOf(0, 10, 30, 60, 120, 301, 600, 1440)) {
+            val options = WakeOptions(ringMin = minutes, soundDelaySec = delay)
+            val bell = Alarm(fadeSec = 1440, options = options).checked()
+            val vibration = bell.copy(options = options.copy(soundDelaySec = 0, vibrationDelaySec = delay)).checked()
+            val expected = minOf(delay * 1000L, minutes * MINUTE - 10_000)
+            assertEquals(expected, bell.delaySound)
+            assertEquals(expected, vibration.delayVibration)
+            assertEquals(0L, bell.delayVibration)
+            assertEquals(0L, vibration.delaySound)
+            for (test in listOf(bell, vibration)) {
+                assertEquals(minOf(24 * MINUTE, test.ringDuration - test.delaySound - 5000), test.fadeMillis)
+                assertEquals(0.8f, test.gainAt(test.ringDuration - 5000), 0f)
+                assertTrue(test.gainAt(test.delaySound + test.fadeMillis - 1) < 0.8f)
+            }
+        }
+    }
+
+    @Test fun onlyTimingThatActuallyChangesIsFlaggedForReview() {
+        val normal = short.copy(fadeSec = 5, options = options.copy(soundDelaySec = 50))
+        assertFalse(normal.shortenedPlayback)
+        assertTrue(normal.copy(fadeSec = 6).shortenedPlayback)
+        assertTrue(normal.copy(options = options.copy(soundDelaySec = 51)).shortenedPlayback)
+        val sound = normal.copy(fadeSec = 55, options = options.copy(soundDelaySec = 0, vibrationDelaySec = 50))
+        assertFalse(sound.shortenedPlayback)
+        assertTrue(sound.copy(fadeSec = 56).shortenedPlayback)
+        val late = sound.copy(options = sound.options.copy(vibrationDelaySec = 51))
+        assertTrue(late.shortenedPlayback)
+        assertFalse(late.copy(vibrate = false).shortenedPlayback)
+        assertFalse(short.copy(tone = Tone.SILENT).shortenedPlayback)
+        assertFalse(Alarm(fadeSec = 600, options = WakeOptions(soundDelaySec = 300)).checked().shortenedPlayback)
+    }
+
     @Test fun shuffleIsStableAcrossRecoveryAndAlwaysResolvesToABuiltInSound() {
         val due = Due(short.copy(tone = Tone.SHUFFLE), 5000)
         val choices = (0..150).map { id ->

@@ -118,10 +118,10 @@ class AlarmRulesTest {
     }
 
     @Test fun alarmAndRuleBoundariesStayInclusive() {
-        val highest = WakeOptions(vibrationDelaySec = 300, difficulty = 3, backupAfterMin = 30, backupLengthMin = 10,
+        val highest = WakeOptions(vibrationDelaySec = 1440, difficulty = 3, backupAfterMin = 30, backupLengthMin = 10,
             backupCount = 3, durationMin = 960, reminderMin = 180, snooze = SnoozeRule(budgetMin = 240))
         val a = Alarm(title = "a".repeat(80), minute = 1439, days = 127, date = 47_500, skipDay = 47_500,
-            consumedDay = 47_500, smartMin = 120, volume = 100, fadeSec = 600, token = "z".repeat(128),
+            consumedDay = 47_500, smartMin = 120, volume = 100, fadeSec = 1440, token = "z".repeat(128),
             snoozeMin = 60, snoozes = 20, checkMin = 60, count = 20, backupTurn = 3, snoozedMin = 1200,
             options = highest, repeat = RepeatRule(47_500, 30, 30, 47_500), stopSnoozeAt = 4_102_444_800_000L)
         assertEquals(a, json.decodeFromString<Alarm>(json.encodeToString(a.checked())))
@@ -130,12 +130,12 @@ class AlarmRulesTest {
             options = WakeOptions(difficulty = 1, durationMin = 10, backupLengthMin = 1, reminderMin = 0))
         assertFalse(b.checked().vibrate)
         a.copy(days = 127, repeat = RepeatRule(0, 1, 1, 0), kind = AlarmKind.NAP, fixed = 4_102_444_800_000L).checked()
-        Alarm(options = WakeOptions(soundDelaySec = 300), stopSnoozeAt = 1).checked()
+        Alarm(options = WakeOptions(soundDelaySec = 1440), stopSnoozeAt = 1).checked()
         val uri = "content://" + "a".repeat(2037)
         Alarm(audioUri = uri).checked()
         assertThrows(IllegalArgumentException::class.java) { Alarm(audioUri = uri + "a").checked() }
         val invalid = listOf(a.copy(days = 1), a.copy(stopSnoozeAt = 0), b.copy(stopSnoozeAt = 4_102_444_800_001L),
-            a.copy(options = WakeOptions(soundDelaySec = -1)), b.copy(options = WakeOptions(soundDelaySec = 301)),
+            a.copy(options = WakeOptions(soundDelaySec = -1)), a.copy(options = WakeOptions(soundDelaySec = 1441)),
             b.copy(repeat = RepeatRule(resumeDay = 1)), b.copy(snoozedMin = -1), a.copy(snoozedMin = 1201),
             b.copy(token = "a".repeat(129)), a.copy(audioUri = "abc"), a.copy(options = WakeOptions(snooze = SnoozeRule(budgetMin = 241))))
         invalid.forEach { item -> assertThrows(IllegalArgumentException::class.java) { item.checked() } }

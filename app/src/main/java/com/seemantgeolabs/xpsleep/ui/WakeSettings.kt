@@ -134,12 +134,14 @@ fun StaggeredStart(o: WakeOptions, change: (WakeOptions) -> Unit) {
         else -> "Together"
     }
     Choices(listOf("Together", "Sound first", "Vibrate first"), first, { it }) {
-        change(o.copy(vibrationDelaySec = if (it == "Sound first") 10 else 0, soundDelaySec = if (it == "Vibrate first") 10 else 0))
+        if (it != first) {
+            change(o.copy(vibrationDelaySec = if (it == "Sound first") 10 else 0, soundDelaySec = if (it == "Vibrate first") 10 else 0))
+        }
     }
     if (first == "Together") return
     val soundFirst = o.vibrationDelaySec > 0
-    Hint(if (soundFirst) "Add vibration after" else "Add sound after")
-    Choices(listOf(10, 30, 60, 120), maxOf(o.vibrationDelaySec, o.soundDelaySec), ::secondsText) {
+    val label = if (soundFirst) "Add vibration after" else "Add sound after"
+    PlaybackTime(label, maxOf(o.vibrationDelaySec, o.soundDelaySec)) {
         change(if (soundFirst) o.copy(vibrationDelaySec = it) else o.copy(soundDelaySec = it))
     }
 }

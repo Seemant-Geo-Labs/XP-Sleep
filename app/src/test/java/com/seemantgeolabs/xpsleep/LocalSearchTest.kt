@@ -59,6 +59,8 @@ class LocalSearchTest {
         assertEquals(Page.SOUNDS, search("local playlist").settings.single().page)
         assertEquals(Page.SOUNDS, search("stereo mixer").settings.single().page)
         assertEquals("Sound and light", search("40 Hz beat").settings.single().target)
+        assertEquals("Sound and light", search("gentle volume").settings.single().target)
+        assertEquals("Sound and light", search("vibration delay").settings.single().target)
         assertEquals(topics.size, topics.distinctBy { it.title }.size)
     }
 

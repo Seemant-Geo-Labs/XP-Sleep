@@ -97,13 +97,13 @@ class AlarmTest {
         val o = alarm.options
         val invalid = listOf(
             o.copy(difficulty = 4), o.copy(backupCount = 4), o.copy(backupLengthMin = 0), o.copy(backupAfterMin = -1),
-            o.copy(durationMin = 4), o.copy(reminderMin = -1), o.copy(vibrationDelaySec = 301),
+            o.copy(durationMin = 4), o.copy(reminderMin = -1), o.copy(vibrationDelaySec = 1441),
         )
         invalid.forEach { assertThrows(IllegalArgumentException::class.java) { alarm.copy(options = it).checked() } }
         listOf(
             alarm.copy(minute = 1440), alarm.copy(days = 128), alarm.copy(date = -1), alarm.copy(skipDay = -1),
             alarm.copy(consumedDay = -1), alarm.copy(title = "a".repeat(81)), alarm.copy(smartMin = 121),
-            alarm.copy(volume = 0), alarm.copy(fadeSec = 601), alarm.copy(tone = Tone.SILENT, vibrate = false),
+            alarm.copy(volume = 0), alarm.copy(fadeSec = 1441), alarm.copy(tone = Tone.SILENT, vibrate = false),
             alarm.copy(challenge = Challenge.QR), alarm.copy(challenge = Challenge.NFC), alarm.copy(id = ""),
             alarm.copy(audioUri = "file:///bad"), alarm.copy(snoozeMin = 0), alarm.copy(snoozes = 21),
             alarm.copy(checkMin = -1), alarm.copy(fixed = evening), alarm.copy(parent = "not an id"),

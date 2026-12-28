@@ -85,9 +85,6 @@ private fun GoalWarnings(goal: GoalAlarm, end: EndRule, start: Long, clock: Cloc
         Hint("Tracking will end after ${minutesText(end.limitMin)}, before the alarm.", color = palette.tertiary)
         Gap()
     }
-    val alarm = goal.defaults
-    val task = if (alarm.challenge == Challenge.NONE && !alarm.options.hold) "" else " · ${alarm.taskLabel}"
-    Text("${alarm.soundLabel}$task", style = face.titleMedium)
+    ReviewAlarmPlayback(goal.defaults, access)
     Hint("This one-time alarm counts from your start. Ending tracking keeps the alarm. Cancel it in Alarms.")
-    access.warning(alarm.copy(enabled = true))?.let { Gap(); Hint(it.message, color = palette.tertiary) }
 }

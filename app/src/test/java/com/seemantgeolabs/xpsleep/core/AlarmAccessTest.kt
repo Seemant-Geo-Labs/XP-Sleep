@@ -33,6 +33,17 @@ class AlarmAccessTest {
         assertEquals(AlarmIssue.PRIORITY, ready.copy(interruption = AlarmInterruption.CHECK_PRIORITY).warning(bell))
     }
 
+    @Test fun aMissingMotorCannotProvideTheFirstSignalDuringASoundDelay() {
+        val delayed = bell.copy(options = WakeOptions(soundDelaySec = 1440))
+        val noMotor = ready.copy(vibrator = false)
+        assertNull(ready.warning(delayed))
+        assertEquals(AlarmIssue.DELAY, noMotor.warning(delayed))
+        assertNull(noMotor.warning(bell.copy(options = WakeOptions(vibrationDelaySec = 1440))))
+        assertNull(noMotor.warning(delayed.copy(enabled = false)))
+        assertEquals(AlarmIssue.MUTED, noMotor.copy(volume = 0).warning(delayed))
+        assertEquals(AlarmIssue.VIBRATION, noMotor.warning(delayed.copy(tone = Tone.SILENT)))
+    }
+
     @Test fun fileAccessFollowsTheSelectedDocumentAndBuiltInTonesIgnoreIt() {
         val restored = ready.copy(files = setOf("$file-other"))
         assertEquals(AlarmIssue.AUDIO_FILE, restored.warning(music))

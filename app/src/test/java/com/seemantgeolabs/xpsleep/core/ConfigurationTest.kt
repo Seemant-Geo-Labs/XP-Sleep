@@ -73,7 +73,7 @@ class ConfigurationTest {
         bounds(0..127) { alarm.copy(days = it).checked() }
         bounds(0..120) { alarm.copy(smartMin = it).checked() }
         bounds(1..100) { alarm.copy(volume = it).checked() }
-        bounds(0..600) { alarm.copy(fadeSec = it).checked() }
+        bounds(0..1440) { alarm.copy(fadeSec = it).checked() }
         bounds(1..60) { alarm.copy(snoozeMin = it).checked() }
         bounds(0..20) { alarm.copy(snoozes = it).checked() }
         bounds(0..60) { alarm.copy(checkMin = it).checked() }
@@ -83,14 +83,14 @@ class ConfigurationTest {
     }
 
     @Test fun wakeOptionsKeepTheInitialSignalAudibleOrTactile() {
-        bounds(0..300) { wake.copy(vibrationDelaySec = it).checked() }
+        bounds(0..1440) { wake.copy(vibrationDelaySec = it).checked() }
         bounds(1..3) { wake.copy(difficulty = it).checked() }
         bounds(0..30) { wake.copy(backupAfterMin = it).checked() }
         bounds(1..10) { wake.copy(backupLengthMin = it).checked() }
         bounds(1..3) { wake.copy(backupCount = it).checked() }
         bounds(10..960) { wake.copy(durationMin = it).checked() }
         bounds(0..180) { wake.copy(reminderMin = it).checked() }
-        bounds(0..300) { wake.copy(soundDelaySec = it).checked() }
+        bounds(0..1440) { wake.copy(soundDelaySec = it).checked() }
         bounds(0..240) { wake.copy(snooze = SnoozeRule(budgetMin = it)).checked() }
         wake.copy(durationMin = 0).checked()
         invalid { alarm.copy(options = wake.copy(soundDelaySec = 30, vibrationDelaySec = 5)).checked() }

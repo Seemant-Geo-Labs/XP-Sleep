@@ -63,8 +63,8 @@ data class WakeOptions(
     }
 
     private fun validatePlayback() {
-        require(vibrationDelaySec in 0..300 && difficulty in 1..3)
-        require(soundDelaySec in 0..300)
+        require(vibrationDelaySec in 0..MAX_WAKE_SECONDS && difficulty in 1..3)
+        require(soundDelaySec in 0..MAX_WAKE_SECONDS)
         require(ringMin in 1..30)
     }
 
@@ -152,7 +152,7 @@ data class Alarm(
     }
 
     private fun validatePlayback() {
-        require(smartMin in 0..120 && volume in 1..100 && fadeSec in 0..600)
+        require(smartMin in 0..120 && volume in 1..100 && fadeSec in 0..MAX_WAKE_SECONDS)
         require(tone != Tone.SILENT || vibrate)
         require(options.beat == WakeBeat.OFF || tone.supportsBeat)
         require(audioUri.length < 2048 && (audioUri.isBlank() || audioUri.startsWith("content://")))

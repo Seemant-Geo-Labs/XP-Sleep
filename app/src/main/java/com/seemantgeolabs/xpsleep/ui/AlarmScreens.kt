@@ -103,6 +103,7 @@ private fun AlarmSummary(a: Alarm, next: Long?, run: Running?) {
     val date = if (a.days == 0 && next != null) next.local().format(stamp("EEE, MMM d")) else a.repeatLabel()
     Text(time, color = if (a.enabled) palette.onSurface else palette.onSurfaceVariant, style = face.displaySmall)
     Text("${a.label} · $date", style = face.titleSmall)
+    AlarmSignal(a)
     ScheduleLabel(a.repeat, next)
     val smart = if (a.kind == AlarmKind.GOAL) run?.canEvaluate(a) == true else !LocalPrefs.current.timerOnly
     if (a.smartMin > 0 && smart) Hint("Smart wake-up · ${a.smartMin} min")
@@ -337,9 +338,7 @@ fun AlarmAudio(a: Alarm, pick: (() -> Unit)?, change: (Alarm) -> Unit) {
     if (a.tone != Tone.SILENT) {
         SliderRow("Volume", a.volume, 5..100, 5, "${a.volume}%") { change(a.copy(volume = it)) }
         Hint("Relative to the phone’s alarm volume.")
-        Gap()
-        Text("Fade in", style = face.titleMedium)
-        Choices(listOf(0, 10, 30, 60, 120, 300), a.fadeSec, { if (it == 0) "Off" else secondsText(it) }) { change(a.copy(fadeSec = it)) }
+        PlaybackTime("Fade in", a.fadeSec, allowOff = true) { change(a.copy(fadeSec = it)) }
     }
     Toggle("Vibrate", a.vibrate, enabled = a.tone != Tone.SILENT) {
         change(a.copy(vibrate = it, options = a.options.copy(soundDelaySec = 0)))

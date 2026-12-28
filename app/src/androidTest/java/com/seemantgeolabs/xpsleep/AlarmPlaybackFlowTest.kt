@@ -91,6 +91,89 @@ class AlarmPlaybackFlowTest : TrackingFixture() {
         assertTrue(clock.book.ringing.isEmpty())
     }
 
+    private fun chooseTime(label: String, minutes: Int) {
+        tap(label)
+        ui.onNode(hasText("$minutes min") and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+    }
+
+    @Test fun longFadesAndDelaysShowTheActualTimingWhenTheAlarmWouldStopEarly() {
+        shortcut("add_alarm")
+        waitFor("Sound and light")
+        tap("Sound and light")
+        chooseTime("Fade in", 24)
+        tap("Vibrate first")
+        chooseTime("Add sound after", 12)
+        waitFor("Sound starts after 12 min. It reaches the chosen volume after 29 min 55 s.")
+        ui.activityRule.scenario.recreate()
+        waitFor("Sound starts after 12 min. It reaches the chosen volume after 29 min 55 s.")
+        tap("Vibrate first")
+        ui.onNodeWithText("12 min").assertExists()
+        ui.onNodeWithText("3 min").performScrollTo().performClick()
+        waitFor("Sound starts after 2 min 50 s. It reaches the chosen volume after 2 min 55 s.")
+        tap("Sound first")
+        ui.onNodeWithText("Add sound after").assertDoesNotExist()
+        chooseTime("Add vibration after", 24)
+        waitFor("Vibration starts after 2 min 50 s.")
+        waitFor("Sound reaches the chosen volume after 2 min 55 s.")
+        ui.onNodeWithText("Save alarm").performClick()
+        ui.waitUntil(5000) { clock.book.planned != null }
+        val saved = requireNotNull(clock.book.planned).alarm
+        assertEquals(1440, saved.fadeSec)
+        assertEquals(1440, saved.options.vibrationDelaySec)
+        assertEquals(0, saved.options.soundDelaySec)
+        assertEquals(170_000L, saved.delayVibration)
+        assertEquals(175_000L, saved.fadeMillis)
+    }
+
+    @Test fun aDelayedSoundIsVisibleInDefaultsAndWhenReviewingAGoalOrNap() {
+        shortcut("alarms")
+        waitFor("Add alarm")
+        ui.onNodeWithContentDescription("Alarm defaults").performClick()
+        tap("Sound and light")
+        tap("Vibrate first")
+        chooseTime("Add sound after", 24)
+        waitFor("Sound starts after 24 min. It reaches the chosen volume after 24 min 30 s.")
+        ui.onNodeWithText("Save defaults").performClick()
+        ui.waitUntil(5000) { store.state.value.prefs.alarmDefaults.options.soundDelaySec == 1440 }
+        waitFor("Sleep goal alarm")
+        tap("Sleep goal alarm")
+        waitFor("Sound starts after 24 min. It reaches the chosen volume after 24 min 30 s.")
+        ui.onNodeWithText("Cancel").performClick()
+        tap("Nap")
+        waitFor("Use alarm defaults")
+        ui.onNodeWithText("Sound starts after", substring = true).assertDoesNotExist()
+        tap("Use alarm defaults")
+        waitFor("Sound starts after 24 min. It reaches the chosen volume after 24 min 30 s.")
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(clock.book.alarms.isEmpty())
+    }
+
+    @Test fun importedSecondsAreExactAndTheFirstSoundIsVisibleAtBedtime() {
+        val delayed = Alarm(minute = (now() + 4 * HOUR).local().toLocalTime().minutes(), fadeSec = 71,
+            options = WakeOptions(ringMin = 3, soundDelaySec = 179))
+        clock.schedule(delayed)
+        waitFor("Sound after 2 min 50 s")
+        tap("Start sleep tracking")
+        waitFor("Pause")
+        waitFor("Sound after 2 min 50 s")
+        shortcut("alarms")
+        waitFor("Add alarm")
+        tap("Sound after 2 min 50 s")
+        waitFor("Morning bells · Sound after 2 min 50 s")
+        tap("Sound and light")
+        waitFor("1 min 11 s")
+        waitFor("2 min 59 s")
+        tap("Add sound after")
+        ui.onNode(hasText("2 min 59 s") and hasAnyAncestor(isPopup())).assertIsSelected().performScrollTo().performClick()
+        tap("Fade in")
+        ui.onNode(hasText("Off") and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+        waitFor("Sound starts after 2 min 50 s.")
+        ui.onNodeWithText("Save alarm").performClick()
+        ui.waitUntil(5000) { clock.book.planned?.alarm?.fadeSec == 0 }
+        assertEquals(179, clock.book.alarms.single().options.soundDelaySec)
+        assertEquals(delayed.id, clock.book.planned?.alarm?.id)
+    }
+
     @Test fun smartAndSnoozeRulesRetainOnlyCompatibleChoices() {
         shortcut("add_alarm")
         waitFor("Smart wake-up")

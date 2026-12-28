@@ -211,6 +211,7 @@ private fun CheckNextAlarm(vm: SleepModel, access: AlarmAccess, due: Due) {
     }
     val edit: (() -> Unit)? = if (alarm.kind == AlarmKind.REGULAR) ({ vm.go(Page.ALARM_EDIT, alarm.id) }) else null
     ListRow(Icons.Rounded.Alarm, "Next alarm · ${timeLabel(due.at)}", output, onClick = edit)
+    PlaybackSummary(alarm)
     access.warning(alarm)?.let { Banner(it.message, warn = true) }
     Gap()
 }

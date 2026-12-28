@@ -218,6 +218,7 @@ private fun UpcomingTimes(next: Due?, p: Preferences, now: Long, plannedBed: Lon
     if (next != null) {
         val enabled = next.alarm.kind != AlarmKind.GOAL && next.alarm.smartMin > 0 && !p.timerOnly
         val smart = if (enabled) " · ${next.alarm.smartMin} min smart window" else ""
+        AlarmSignal(next.alarm)
         Hint("${next.countdown(now)}$smart", Modifier.padding(bottom = 14.dp))
     }
     if (waiting == null && (p.autoTrack || p.remindMin >= 0)) {
@@ -268,14 +269,18 @@ private fun SleepActions(vm: SleepModel, tags: List<String>, update: (List<Strin
 
 @Composable
 fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Unit) {
-    val defaults = LocalPrefs.current.napDefaults
-    val timer = LocalPrefs.current.timerOnly
+    val prefs = LocalPrefs.current
+    val defaults = prefs.napDefaults
+    val timer = prefs.timerOnly
     var duration by rememberSaveable { mutableIntStateOf(defaults.duration) }
     var power by rememberSaveable { mutableStateOf(defaults.waitForRest) }
     var smart by rememberSaveable { mutableIntStateOf(defaults.smartMin) }
     var custom by rememberSaveable { mutableStateOf(defaults.useDefaults) }
     val nap = NapSettings(duration, power, smart, custom)
-    val latest = nap.forSession(timer).deadline(tick(MINUTE))
+    val start = tick(MINUTE)
+    val alarm = remember(nap, prefs, start) { nap.forSession(timer).toAlarm(start, prefs) }
+    val latest = requireNotNull(alarm.fixed)
+    val clock by vm.clock.state.collectAsStateWithLifecycle()
     AlertDialog(onDismissRequest = close, title = { Text("Nap timer") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -290,8 +295,9 @@ fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Uni
                 }
                 Toggle("Use alarm defaults", custom, "Include your sound, snooze and dismissal task.") { custom = it }
                 Text("Alarm ${if (!timer && (power || smart > 0)) "by" else "at"} ${timeLabel(latest)}", style = face.titleMedium, color = palette.primary)
-                val prior = vm.clock.book.planned
+                val prior = clock.planned
                 if (prior != null && prior.at < latest) Hint("Another alarm is set for ${timeLabel(prior.at)}.", color = palette.tertiary)
+                ReviewAlarmPlayback(alarm, rememberAlarmAccess())
             }
         },
         confirmButton = { Button({ close(); vm.requestStart(nap, tags) }) { Text("Start nap") } },
@@ -459,6 +465,7 @@ private fun TrackingPlan(run: Running, clock: ClockState) {
     val goal = clock.alarms.firstOrNull { it.id == run.goalAlarmId }
     val nextIsGoal = goal != null && goal == next?.alarm
     StatLine(if (nextIsGoal) "Sleep goal alarm" else "Next alarm", alarmTime, palette.tertiary)
+    if (next != null) AlarmSignal(next.alarm)
     if (goal != null && !nextIsGoal && next != null) StatLine("Sleep goal alarm", timeLabel(requireNotNull(goal.fixed)))
     if (run.clockShift != 0L) Hint("The phone clock changed. Elapsed time and your recorded timeline stay continuous.")
     if (run.prefs.endRule.limitMin > 0 && run.napMin == 0) {

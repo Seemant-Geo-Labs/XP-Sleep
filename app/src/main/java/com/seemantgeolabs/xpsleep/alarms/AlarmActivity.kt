@@ -108,7 +108,7 @@ private fun RingHeading(due: Due, smart: Boolean, privateLabel: Boolean, t: Long
     Text(if (privateLabel) "XP-Sleep alarm" else alarm.label, style = face.headlineMedium, textAlign = TextAlign.Center)
     if (smart) Text("Smart wake-up · scheduled for ${timeLabel(due.at)}")
     val untilSound = alarm.delaySound - age
-    if (untilSound > 0) Hint("Sound starts in ${secondsText(((untilSound + 999) / 1000).toInt())}")
+    if (untilSound > 0) Hint("Sound starts in ${alarmSeconds(((untilSound + 999) / 1000).toInt())}")
 }
 
 @Composable

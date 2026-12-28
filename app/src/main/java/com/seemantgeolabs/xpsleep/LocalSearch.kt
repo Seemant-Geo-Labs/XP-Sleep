@@ -43,7 +43,7 @@ internal val topics = listOf(
     Topic(Page.SETTINGS, "Bedside clock", "brightness digital analog nightstand battery dial"),
     Topic(Page.SETTINGS, "Hide screen contents", "privacy screenshot casting recent apps"),
     Topic(Page.ALARM_DEFAULTS, "Smart wake-up", "window movement tracking goal early"),
-    Topic(Page.ALARM_DEFAULTS, "Sound and light", "tone ringing ringtone audio file volume vibration fade sunrise shuffle binaural beat stereo 20 Hz 40 Hz"),
+    Topic(Page.ALARM_DEFAULTS, "Sound and light", "tone ringing ringtone audio file gentle volume vibration fade delay sunrise shuffle binaural beat stereo 20 Hz 40 Hz"),
     Topic(Page.ALARM_DEFAULTS, "Snooze and wake-up check", "flip volume keys number minutes shorten confirm awake delay repeat follow-up notifications"),
     Topic(Page.ALARM_DEFAULTS, "Dismissal task", "captcha qr nfc barcode scan ean upc math memory shake order phrase hold multiple tasks lower sound quieter"),
     Topic(Page.ALARM_DEFAULTS, "Backup alarm", "escalate retry repeat ignored"),

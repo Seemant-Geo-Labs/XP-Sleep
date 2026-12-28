@@ -2,6 +2,8 @@ package com.seemantgeolabs.xpsleep.core
 
 import kotlinx.serialization.Serializable
 
+internal const val MAX_WAKE_SECONDS = 24 * 60
+
 @Serializable
 enum class VibrationPattern(val label: String, private vararg val times: Long) {
     DOUBLE("Double", 0, 500, 550, 500, 1300),
@@ -41,6 +43,11 @@ private fun Alarm.stagger(seconds: Int) =
 val Alarm.delaySound get() = stagger(options.soundDelaySec)
 val Alarm.delayVibration get() = stagger(options.vibrationDelaySec)
 val Alarm.fadeMillis get() = minOf(fadeSec * 1000L, ringDuration - delaySound - 5000)
+
+internal val Alarm.shortenedPlayback get() = tone != Tone.SILENT && (
+    fadeMillis < fadeSec * 1000L || vibrate && maxOf(delaySound, delayVibration) <
+        maxOf(options.soundDelaySec, options.vibrationDelaySec) * 1000L
+)
 
 fun Alarm.gainAt(elapsed: Long): Float {
     if (tone == Tone.SILENT || elapsed < delaySound) return 0f
