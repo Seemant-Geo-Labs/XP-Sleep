@@ -59,11 +59,12 @@ data class WakeOptions(
         validateBedtime()
         snooze.validate()
         check.checked()
+        require(difficulty in 1..3)
         require(extraTasks.size <= MAX_EXTRA_TASKS && extraTasks.all { it in additionalTasks })
     }
 
     private fun validatePlayback() {
-        require(vibrationDelaySec in 0..MAX_WAKE_SECONDS && difficulty in 1..3)
+        require(vibrationDelaySec in 0..MAX_WAKE_SECONDS)
         require(soundDelaySec in 0..MAX_WAKE_SECONDS)
         require(ringMin in 1..30)
     }
@@ -146,23 +147,27 @@ data class Alarm(
         require(id.isId() && title.length <= 80 && minute in 0..1439 && days in 0..127)
         validateDates()
         validatePlayback()
+        validateDismissal()
         validateFollowUp()
         options.checked()
-        require(challenge != Challenge.NONE || options.extraTasks.isEmpty())
     }
 
     private fun validatePlayback() {
-        require(smartMin in 0..120 && volume in 1..100 && fadeSec in 0..MAX_WAKE_SECONDS)
+        require(volume in 1..100 && fadeSec in 0..MAX_WAKE_SECONDS)
         require(tone != Tone.SILENT || vibrate)
         require(options.beat == WakeBeat.OFF || tone.supportsBeat)
         require(audioUri.length < 2048 && (audioUri.isBlank() || audioUri.startsWith("content://")))
         require(tone != Tone.LOCAL || audioUri.isDocument())
-        require(token.length <= 128 && (!challenge.needsScan || token.isNotBlank()))
         require(options.soundDelaySec == 0 || vibrate && options.vibrationDelaySec == 0)
     }
 
-    private fun validateFollowUp() {
+    private fun validateDismissal() {
+        require(token.length <= 128 && (!challenge.needsScan || token.isNotBlank()))
+        require(challenge != Challenge.NONE || options.extraTasks.isEmpty())
         require(snoozeMin in 1..60 && snoozes in 0..20 && checkMin in 0..60)
+    }
+
+    private fun validateFollowUp() {
         require(parent == null || parent.isId())
         require(count in 0..20)
         require(backupTurn in 0..3)
@@ -172,6 +177,7 @@ data class Alarm(
     }
 
     private fun validateDates() {
+        require(smartMin in 0..120)
         date.checkDay()
         skipDay.checkDay()
         consumedDay.checkDay()
