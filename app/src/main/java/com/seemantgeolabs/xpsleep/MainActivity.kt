@@ -156,7 +156,7 @@ private fun ActivityRequests(vm: SleepModel) {
     val notify = vm.userAction
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         vm.requestingPermissions = false
-        if (result.values.any { !it }) vm.show("Some permissions are off. Check tracking setup and alarms.")
+        permissionNotice(result)?.let(vm::show)
         vm.startRequest?.let(vm::begin)
         vm.userAction?.invoke()
         vm.userAction = null
@@ -174,6 +174,16 @@ private fun ActivityRequests(vm: SleepModel) {
             vm.userAction = null
         }
     }
+}
+
+/** Notification access takes priority because the owner might miss a wake-up. */
+internal fun permissionNotice(grants: Map<String, Boolean>): String? = when {
+    grants[Manifest.permission.POST_NOTIFICATIONS] == false -> "Notifications are off. Review Alarm check before bed."
+    grants[Manifest.permission.RECORD_AUDIO] == false && grants[Manifest.permission.BLUETOOTH_CONNECT] == false ->
+        "Microphone and Bluetooth access are off. Review Tracking setup."
+    grants[Manifest.permission.RECORD_AUDIO] == false -> "Microphone access is off. Sonar and sound analysis are unavailable."
+    grants[Manifest.permission.BLUETOOTH_CONNECT] == false -> "Nearby devices access is off. Bluetooth readings are unavailable."
+    else -> null
 }
 
 private fun permissions(vm: SleepModel, prefs: Preferences?) = buildList {

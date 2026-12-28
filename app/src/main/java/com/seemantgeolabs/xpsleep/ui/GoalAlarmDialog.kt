@@ -43,13 +43,10 @@ internal fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<Strin
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val label = if (goal.window > 0) "Wake by" else "Wake at"
                 Text("$label ${wakeTime(goal.deadline(start))}", style = face.headlineSmall, color = palette.primary)
+                if (goal.window > 0) CountdownAccessHint(prefs, wakeTime(goal.earliest(start)))
                 StatLine("Nightly goal", minutesText(prefs.goalMin))
                 if (goal.settling > 0) StatLine("Time to settle in", minutesText(goal.settling))
-                if (prefs.timerOnly) Hint("Timer only. Sensors and smart wake-up are off.")
-                else if (!prefs.hasActivitySensor) Hint("Smart wake-up needs motion, sonar or a heart rate sensor.")
-                else if (goal.defaults.smartMin > 0) {
-                    Toggle("Smart wake-up", smart, "Allow ${minutesText(goal.defaults.smartMin)} after your goal.") { smart = it }
-                }
+                GoalWindow(prefs, smart) { smart = it }
                 SliderRow("Extra rest", extra, 0..45, 5, minutesText(extra), ::minutesText) { extra = it }
                 if (goal.window > 0) Hint("Once you reach your estimated sleep goal, renewed activity can trigger the alarm from ${wakeTime(goal.earliest(start))}.")
                 Gap()
@@ -63,6 +60,16 @@ internal fun GoalAlarmDialog(vm: SleepModel, clock: ClockState, tags: List<Strin
             }) { Text(if (access.exact) "Start & set alarm" else "Check alarm access") }
         },
         dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@Composable
+private fun GoalWindow(prefs: Preferences, smart: Boolean, setSmart: (Boolean) -> Unit) {
+    val minutes = prefs.alarmDefaults.smartMin
+    when {
+        prefs.timerOnly -> Hint("Timer only. Sensors and smart wake-up are off.")
+        !prefs.hasActivitySensor -> Hint("Smart wake-up needs motion, sonar or a heart rate sensor.")
+        minutes > 0 -> Toggle("Smart wake-up", smart, "Allow ${minutesText(minutes)} after your goal.", onChange = setSmart)
+    }
 }
 
 @Composable

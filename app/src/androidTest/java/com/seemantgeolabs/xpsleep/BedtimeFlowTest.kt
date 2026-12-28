@@ -2,7 +2,6 @@ package com.seemantgeolabs.xpsleep
 
 import android.app.Notification
 import android.content.Intent
-import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.compose.ui.test.*
@@ -108,11 +107,6 @@ class BedtimeFlowTest : TrackingFixture() {
         assertEquals(run.start, run.delayUntil)
         assertFalse(run.prefs.usesMic)
         assertNull(live.waiting)
-    }
-
-    private fun shell(command: String): String {
-        val output = instrument.uiAutomation.executeShellCommand(command)
-        return ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
     }
 
     private fun wake() {

@@ -280,6 +280,31 @@ class TrackerSensorTest : TrackerFixture() {
         }
     }
 
+    @Test fun aSilencedMicrophoneInvalidatesQueuedClipsWithoutResettingPhoneMotion() = runBlocking {
+        val before = files
+        val run = Running(now() - MINUTE, Preferences(noise = true, clips = true, sonar = true), clock = context.timebase())
+        tracker(run, mic = true).use { engine ->
+            input.movement(false, 300)
+            input.window.noise(-33, false)
+            val queued = ShortArray(1600) { 3000 }
+            input.emit(Event(run.start + 29_000, EventType.TALK), queued)
+            input.window.loseMicrophone("Silenced", sonar = true)
+            yield()
+            val live = engine.tick(run.start + 30_000)
+            assertTrue(queued.all { it.toInt() == 0 })
+            assertEquals("Silenced", live.signals.micStatus)
+            assertNull(live.signals.db)
+            assertEquals(0, live.clipCount)
+            assertEquals(before, files)
+            val stored = requireNotNull(store.checkpoint())
+            assertEquals(listOf(EventType.START), stored.events.map { it.type })
+            assertEquals(-33, stored.samples.single().db)
+            assertEquals(0, stored.samples.single().movement)
+            assertEquals(Phase.QUIET, stored.samples.single().phase)
+            assertNull(engine.finish(true, engine.time()))
+        }
+    }
+
     @Test fun aDisabledOrDeniedMicrophoneCannotSaveInjectedAudio() = runBlocking {
         val before = files
         val original = Preferences(sonar = true, noise = true, clips = true, nudge = true)

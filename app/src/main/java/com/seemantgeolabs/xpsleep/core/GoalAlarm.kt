@@ -27,7 +27,7 @@ data class GoalAlarm(
     }
 }
 
-internal val Preferences.hasActivitySensor get() = motion || sonar || bleAddress.isNotEmpty()
+internal val Preferences.hasActivitySensor get() = SensorAccess.all.supportsActivity(this)
 internal val Preferences.canMeasureRest get() = !timerOnly && hasActivitySensor
 
 fun Preferences.goalAlarm(extraMin: Int = 0, smart: Boolean = true) =

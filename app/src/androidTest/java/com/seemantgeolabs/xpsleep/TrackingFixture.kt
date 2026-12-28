@@ -2,7 +2,9 @@ package com.seemantgeolabs.xpsleep
 
 import android.Manifest
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.ui.test.*
@@ -71,6 +73,22 @@ abstract class TrackingFixture {
     }
 
     protected fun tap(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
+
+    protected fun shell(command: String): String {
+        val output = instrument.uiAutomation.executeShellCommand(command)
+        return ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
+    }
+
+    protected fun setVolume(stream: Int, level: Int) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val options = "volume --stream $stream --set $level"
+        for (cmd in listOf("cmd audio set-volume $stream $level", "cmd media_session $options", "media $options")) {
+            shell(cmd)
+            if (audio.getStreamVolume(stream) == level) return
+        }
+        error("Android refused to set test stream $stream to volume $level.")
+    }
+
     protected fun back() = ui.runOnUiThread { ui.activity.onBackPressedDispatcher.onBackPressed() }
     protected fun shortcut(page: String) {
         ui.runOnUiThread { ui.activity.startActivity(Intent(ui.activity, MainActivity::class.java)

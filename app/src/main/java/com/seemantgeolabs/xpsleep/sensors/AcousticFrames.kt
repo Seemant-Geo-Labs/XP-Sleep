@@ -32,6 +32,17 @@ internal class AcousticFrames(
         }, { db, snoring, status -> window.noise(db, snoring, revision, status) }, prefs.soundDetection, time)
     }
 
+    /** A live stream ends on disconnection or failure. Drop pending audio before close can deliver it. */
+    fun capture(elapsed: () -> Long, read: (ShortArray) -> Boolean) {
+        val block = ShortArray(rate / Sonar.FPS)
+        try {
+            while (read(block)) feed(block, elapsed())
+        } finally {
+            block.fill(0)
+            discardSound()
+        }
+    }
+
     fun feed(block: ShortArray, elapsed: Long) {
         val current = window.acousticRevision
         if (current !== revision) {
@@ -64,6 +75,7 @@ internal class AcousticFrames(
     }
 
     override fun close() {
+        if (revision !== window.acousticRevision) discardSound()
         try { sounds?.close() } finally { clearFilter() }
     }
 }

@@ -1,10 +1,8 @@
 package com.seemantgeolabs.xpsleep.sensors
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.media.*
-import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import com.seemantgeolabs.xpsleep.core.*
@@ -18,28 +16,12 @@ internal class Microphone(
 ) : Closeable {
     private val audio = context.getSystemService(AudioManager::class.java)
     @Volatile private var active = false
-    @Volatile private var recorder: AudioRecord? = null
+    @Volatile private var recorder: MicrophoneInput? = null
     @Volatile private var probe: AudioTrack? = null
     private var worker: Thread? = null
 
-    private val external = buildSet {
-        add(AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
-        add(AudioDeviceInfo.TYPE_WIRED_HEADSET)
-        add(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
-        add(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
-        add(AudioDeviceInfo.TYPE_USB_HEADSET)
-        add(AudioDeviceInfo.TYPE_USB_DEVICE)
-        if (Build.VERSION.SDK_INT >= 28) add(AudioDeviceInfo.TYPE_HEARING_AID)
-        if (Build.VERSION.SDK_INT >= 31) {
-            add(AudioDeviceInfo.TYPE_BLE_HEADSET)
-            add(AudioDeviceInfo.TYPE_BLE_SPEAKER)
-        }
-    }
-    private fun externalOutput() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in external }
-
     private fun transmit(sonar: Sonar): AudioTrack {
-        val speaker = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).first { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-        require(!externalOutput() && audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0)
+        val speaker = requireNotNull(audio.sonarSpeaker())
         val tone = sonar.probe()
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -60,49 +42,44 @@ internal class Microphone(
         }
     }
 
-    fun start() {
+    fun start(session: SessionSensors? = null) {
         if (!context.granted(Manifest.permission.RECORD_AUDIO)) {
             window.micStatus = "Microphone permission needed"
             return
         }
+        recorder = session?.takeInput()
         active = true
-        worker = thread(name = "XP microphone", isDaemon = true) {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
-            try { listen() }
-            catch (_: Exception) {
-                if (active) window.micStatus = "Microphone unavailable · close other recording apps"
-            } finally {
-                stopProbe()
-                runCatching { recorder?.release() }
-                recorder = null
-            }
+        try {
+            worker = thread(name = "XP microphone", isDaemon = true, block = ::run)
+        } catch (failure: Throwable) {
+            recorder?.close()
+            throw failure
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun input(hz: Int, source: Int): AudioRecord {
-        val min = AudioRecord.getMinBufferSize(hz, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        require(min > 0)
-        return AudioRecord(source, hz, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(hz * 2, min * 2))
-            .also { if (it.state != AudioRecord.STATE_INITIALIZED) { it.release(); error("Unsupported input") } }
+    private fun run() {
+        try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+            if (active) listen()
+        } catch (_: Exception) {
+            if (active) window.loseMicrophone("Microphone unavailable · close other recording apps", prefs.sonar)
+        } finally {
+            stopProbe()
+            runCatching { recorder?.close() }
+            recorder = null
+        }
     }
 
-    private fun openInput(sonar: Boolean): AudioRecord? {
-        val raw = audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
-        val rate = if (sonar) Sonar.RATE else 16_000
+    private fun openInput(sonar: Boolean): MicrophoneInput? {
+        recorder?.let { return it }
         val input = runCatching {
-            input(rate, if (raw) MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            MicrophoneInput.open(context, if (sonar) Sonar.RATE else 16_000)
         }.getOrElse {
             if (sonar) window.echoStatus = "48 kHz recording unavailable"
             if (!prefs.noise) return null
-            input(16_000, MediaRecorder.AudioSource.MIC)
+            MicrophoneInput.open(context, 16_000, basic = true)
         }
         recorder = input
-        audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-            ?.let { input.setPreferredDevice(it) }
-        input.startRecording()
-        check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-        window.micStatus = "Listening"
         return input
     }
 
@@ -116,16 +93,27 @@ internal class Microphone(
     }
 
     private fun listen() {
-        val permitted = prefs.sonar && !externalOutput()
-        if (prefs.sonar && !permitted) window.echoStatus = "Disconnect headphones or Bluetooth audio for sonar"
+        val permitted = prefs.sonar && audio.sonarSpeaker() != null
+        if (prefs.sonar && !permitted) window.echoStatus = if (audio.hasExternalOutput())
+            "Disconnect external audio devices for sonar" else "Sonar off · check media volume and speaker"
         if (!permitted && !prefs.noise) return
         val input = openInput(permitted) ?: return
-        val sonar = if (permitted && input.sampleRate == Sonar.RATE) startProbe() else null
+        if (!active || blocked(input)) return
+        window.micStatus = "Listening"
+        val rate = input.record.sampleRate
+        val sonar = if (permitted && rate == Sonar.RATE) startProbe() else null
         if (sonar == null && !prefs.noise) return
-        AcousticFrames(window, input.sampleRate, sonar).use { frames ->
+        AcousticFrames(window, rate, sonar).use { frames ->
             if (prefs.noise) frames.listen(context, prefs, time, event)
             process(input, frames)
         }
+    }
+
+    private fun blocked(input: MicrophoneInput): Boolean {
+        if (!input.silenced && !audio.isMicrophoneMute) return false
+        stopProbe()
+        window.loseMicrophone("Android silenced the microphone. Check microphone access.", prefs.sonar)
+        return true
     }
 
     private fun read(input: AudioRecord, block: ShortArray): Boolean {
@@ -138,26 +126,24 @@ internal class Microphone(
         return active
     }
 
-    private fun routedAway(): Boolean {
+    private fun lostOutput(): Boolean {
         val route = probe?.routedDevice
-        return externalOutput() || (route != null && route.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        return audio.sonarSpeaker() == null || (route != null && route.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
     }
 
-    private fun process(input: AudioRecord, frames: AcousticFrames) {
-        val block = ShortArray(input.sampleRate / Sonar.FPS)
+    private fun process(input: MicrophoneInput, frames: AcousticFrames) {
         var ticks = 0
-        try {
-            while (read(input, block)) {
-                if (frames.probing && ++ticks % 5 == 0 && routedAway()) {
-                    stopProbe()
-                    window.echoStatus = "Sonar stopped · audio output changed"
-                    frames.stopSonar()
-                    if (!prefs.noise) break
-                }
-                frames.feed(block, SystemClock.elapsedRealtime())
+        frames.capture(SystemClock::elapsedRealtime) { block ->
+            if (!read(input.record, block)) return@capture false
+            ++ticks
+            if ((input.silenced || ticks % Sonar.FPS == 0) && blocked(input)) return@capture false
+            if (frames.probing && ticks % 5 == 0 && lostOutput()) {
+                stopProbe()
+                window.echoStatus = "Sonar stopped · audio output changed"
+                frames.stopSonar()
+                return@capture prefs.noise
             }
-        } finally {
-            block.fill(0)
+            true
         }
     }
 
@@ -171,7 +157,7 @@ internal class Microphone(
     override fun close() {
         active = false
         stopProbe()
-        runCatching { recorder?.stop() }
+        runCatching { recorder?.record?.stop() }
         worker?.interrupt()
     }
 }

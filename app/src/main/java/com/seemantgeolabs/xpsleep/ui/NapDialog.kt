@@ -7,9 +7,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seemantgeolabs.xpsleep.SleepModel
 import com.seemantgeolabs.xpsleep.core.*
+import com.seemantgeolabs.xpsleep.sensors.sensorAccess
 
 @Composable
 fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Unit) {
@@ -35,6 +37,7 @@ fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Uni
                 Toggle("Use alarm defaults", custom, "Include your sound, snooze and dismissal task.") { custom = it }
                 val label = if (plan.waitForRest || plan.smartMin > 0) "Alarm by" else "Alarm at"
                 Text("$label ${scheduledTime(latest)}", style = face.titleMedium, color = palette.primary)
+                if (plan.waitForRest || plan.smartMin > 0) CountdownAccessHint(prefs, scheduledTime(plan.durationEnd(start)))
                 val prior = clock.planned
                 if (prior != null && prior.at <= latest) Hint("Another alarm is set for ${scheduledTime(prior.at)}.", color = palette.tertiary)
                 ReviewAlarmPlayback(alarm, access)
@@ -44,6 +47,21 @@ fun NapDialog(vm: SleepModel, tags: List<String> = emptyList(), close: () -> Uni
             Button({ close(); vm.requestStart(nap, tags) }) { Text(if (access.exact) "Start nap" else "Check alarm access") }
         },
         dismissButton = { TextButton(close) { Text("Cancel") } })
+}
+
+@Composable
+internal fun CountdownAccessHint(prefs: Preferences, fixedTime: String) {
+    val context = LocalContext.current
+    var access by remember(context, prefs) { mutableStateOf(context.sensorAccess(prefs)) }
+    ObserveAudioSettings(sensors = true) { access = context.sensorAccess(prefs) }
+    val battery = currentBattery()
+    if (access.supportsActivity(prefs, battery)) return
+    val reason = when {
+        battery?.conserve(prefs.batteryReserve, false) == true -> " Battery reserve is on."
+        prefs.sonar && access.microphone && !access.speaker -> " For sonar, disconnect headphones and check media volume."
+        else -> ""
+    }
+    Hint("Without sensor access, the alarm will ring at $fixedTime.$reason", color = palette.tertiary)
 }
 
 @Composable

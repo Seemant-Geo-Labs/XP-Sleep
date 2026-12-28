@@ -1,11 +1,16 @@
 package com.seemantgeolabs.xpsleep.ui
 
 import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -24,28 +29,47 @@ import com.seemantgeolabs.xpsleep.core.Due
 import com.seemantgeolabs.xpsleep.core.minutesUntil
 import com.seemantgeolabs.xpsleep.platform.alarmAccess
 
-/** Listen only while this screen is visible, including when volume changes in the system panel. */
 @Composable
 internal fun rememberAlarmAccess(): AlarmAccess {
     val context = LocalContext.current
     var access by remember(context) { mutableStateOf(context.alarmAccess()) }
-    LifecycleResumeEffect(context) {
-        access = context.alarmAccess()
-        val volume = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) { access = context.alarmAccess() }
+    ObserveAudioSettings { access = context.alarmAccess() }
+    return access
+}
+
+/** Refresh the review when the system volume panel, audio route or interruption settings change. */
+@Composable
+internal fun ObserveAudioSettings(sensors: Boolean = false, onChange: () -> Unit) {
+    val context = LocalContext.current
+    val refresh by rememberUpdatedState(onChange)
+    LifecycleResumeEffect(context, sensors) {
+        refresh()
+        val main = Handler(Looper.getMainLooper())
+        val audio = context.getSystemService(AudioManager::class.java)
+        val devices = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<AudioDeviceInfo>) = refresh()
+            override fun onAudioDevicesRemoved(removedDevices: Array<AudioDeviceInfo>) = refresh()
         }
-        val filter = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) { access = context.alarmAccess() }
+        val volume = object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) = refresh()
+        }
+        val changes = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = refresh()
+        }
+        val filter = IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+        if (sensors) {
+            audio.registerAudioDeviceCallback(devices, main)
+            filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 28) filter.addAction(AudioManager.ACTION_MICROPHONE_MUTE_CHANGED)
         }
         context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volume)
-        ContextCompat.registerReceiver(context, filter, IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, changes, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         onPauseOrDispose {
+            if (sensors) audio.unregisterAudioDeviceCallback(devices)
             context.contentResolver.unregisterContentObserver(volume)
-            context.unregisterReceiver(filter)
+            context.unregisterReceiver(changes)
         }
     }
-    return access
 }
 
 @Composable

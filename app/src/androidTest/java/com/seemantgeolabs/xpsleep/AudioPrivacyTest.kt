@@ -129,6 +129,42 @@ class AudioPrivacyTest {
         assertNull(readings.signals().db)
     }
 
+    @Test fun losingMicrophoneAccessDiscardsTheUnfinishedClipAndRetainsEarlierLevels() {
+        val readings = SensorWindow { 0L }
+        AcousticFrames(readings, 16_000, null).use { frames ->
+            frames.listen(context, record, ::now) { _, _, _ -> fail("A partial recording escaped after microphone loss") }
+            frames.feed(signal, 0)
+            frames.feed(ShortArray(16_000) { 18 }, 960)
+            assertNotNull(readings.signals().db)
+            readings.loseMicrophone("Microphone blocked", sonar = false)
+        }
+        assertNull(readings.signals().db)
+        assertEquals("Microphone blocked", readings.signals().micStatus)
+        assertNotNull(readings.sample(100_000L, 2).db)
+    }
+
+    @Test fun stoppingOrFailingDuringAReadClearsTheBlockBeforeCloseCanEmitAPartialClip() {
+        for (failed in listOf(false, true)) {
+            val readings = SensorWindow { 0L }
+            var position = 0
+            lateinit var buffer: ShortArray
+            AcousticFrames(readings, 16_000, null).use { frames ->
+                frames.listen(context, record, ::now) { _, _, _ -> fail("A recording escaped a stopped input") }
+                fun capture() = frames.capture({ position / 16L }) { block ->
+                    buffer = block
+                    block.fill(9000)
+                    if (position == 16_000 && failed) error("Recording interrupted")
+                    position += block.size
+                    position <= 16_000
+                }
+                if (failed) assertThrows(IllegalStateException::class.java) { capture() } else capture()
+                assertEquals(-11, readings.signals().db)
+                assertEquals(640, buffer.size)
+                assertTrue(buffer.all { it.toInt() == 0 })
+            }
+        }
+    }
+
     @Test fun confirmedDigitalSilenceClearsTheLiveLevelButKeepsEarlierReadingsInTheInterval() {
         var elapsed = 0L
         val readings = SensorWindow { elapsed }

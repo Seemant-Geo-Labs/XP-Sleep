@@ -90,4 +90,31 @@ class EchoResetTest {
             assertEquals(Signals(), window.signals())
         }
     }
+
+    @Test fun silencingTheSharedInputKeepsOtherSensorsAndInvalidatesQueuedAudio() {
+        val previous = window.acousticRevision
+        window.noise(-24, true, previous, "Listening")
+        window.brightness(84f)
+        window.acceleration(1.0, 0.0, 9.8)
+        repeat(25) { window.echo(Echo(4, 30, 15), elapsed, previous) }
+        assertEquals(4, window.signals().echo)
+        assertEquals(15, window.signals().breaths)
+        window.loseMicrophone("Silenced", sonar = true)
+        assertNotSame(previous, window.acousticRevision)
+        window.echo(Echo(92, 30, 28), elapsed, previous)
+        window.noise(-11, false, previous, "Delayed reading")
+        assertEquals(Signals(movement = 0, lux = 84, micStatus = "Silenced",
+            echoStatus = "Sonar stopped · microphone unavailable"), window.signals())
+        val earlier = window.sample(start, 1)
+        assertEquals(-24, earlier.db)
+        assertEquals(1, earlier.snoreSec)
+        assertEquals(15, earlier.breaths)
+        assertEquals(9, earlier.echo)
+        assertTrue(SignalMetric.SONAR in earlier.sparse)
+        assertNull(window.sample(start + 1000, 1).db)
+        val sound = SensorWindow { elapsed }
+        sound.noise(-55, null)
+        sound.loseMicrophone("Silenced", sonar = false)
+        assertEquals(Signals(micStatus = "Silenced"), sound.signals())
+    }
 }

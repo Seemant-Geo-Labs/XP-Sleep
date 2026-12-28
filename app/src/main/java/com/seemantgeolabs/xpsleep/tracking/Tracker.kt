@@ -10,8 +10,8 @@ import com.seemantgeolabs.xpsleep.data.Checkpoint
 import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.read
 import com.seemantgeolabs.xpsleep.sensors.SensorFactory
-import com.seemantgeolabs.xpsleep.sensors.SensorHub
 import com.seemantgeolabs.xpsleep.sensors.SensorSource
+import com.seemantgeolabs.xpsleep.sensors.SessionSensors
 import com.seemantgeolabs.xpsleep.sensors.Signals
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,9 +37,7 @@ internal class Tracker(
     private val scope: CoroutineScope,
     checkpoint: Checkpoint,
     private val allowMic: Boolean,
-    private val factory: SensorFactory = SensorFactory { prefs, time, detection ->
-        SensorHub(context, prefs, time, event = detection)
-    },
+    private val factory: SensorFactory = SessionSensors(context),
 ) : Closeable {
     private val store = SleepStore.get(context)
     private val alarms = AlarmClock.get(context)

@@ -112,7 +112,8 @@ data class NapSettings(
     }
 
     val waitMin get() = if (waitForRest) 15 else 0
-    fun deadline(start: Long) = start + (duration + waitMin + smartMin) * MINUTE
+    fun durationEnd(start: Long) = start + duration * MINUTE
+    fun deadline(start: Long) = durationEnd(start) + (waitMin + smartMin) * MINUTE
 
     fun toAlarm(start: Long, prefs: Preferences): Alarm {
         checked()

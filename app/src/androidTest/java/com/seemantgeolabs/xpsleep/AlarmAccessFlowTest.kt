@@ -1,7 +1,6 @@
 package com.seemantgeolabs.xpsleep
 
 import android.media.AudioManager
-import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.seemantgeolabs.xpsleep.core.*
@@ -78,24 +77,14 @@ class AlarmAccessFlowTest : TrackingFixture() {
         tap("Alarm check")
         waitFor("$original of $max")
         try {
-            setAlarmVolume(other)
+            setVolume(AudioManager.STREAM_ALARM, other)
             waitFor("$other of $max")
             ui.activityRule.scenario.recreate()
             waitFor("$other of $max")
         } finally {
-            setAlarmVolume(original)
+            setVolume(AudioManager.STREAM_ALARM, original)
         }
         waitFor("$original of $max")
         assertEquals(original, audio.getStreamVolume(AudioManager.STREAM_ALARM))
-    }
-
-    private fun setAlarmVolume(level: Int) {
-        val audio = context.getSystemService(AudioManager::class.java)
-        val stream = AudioManager.STREAM_ALARM
-        for (cmd in listOf("cmd audio set-volume $stream $level", "cmd media_session volume --stream $stream --set $level")) {
-            ParcelFileDescriptor.AutoCloseInputStream(instrument.uiAutomation.executeShellCommand(cmd)).use { it.readBytes() }
-            if (audio.getStreamVolume(stream) == level) return
-        }
-        fail("Android refused to change the test alarm volume to $level.")
     }
 }

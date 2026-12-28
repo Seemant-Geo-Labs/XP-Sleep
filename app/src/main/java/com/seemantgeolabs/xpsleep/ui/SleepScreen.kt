@@ -434,14 +434,25 @@ private fun TrackingPlan(run: Running, clock: ClockState) {
         next.at - tick(MINUTE) >= DAY -> "${next.at.local().format(stamp("MMM d"))} · ${scheduledTime(next.at)}"
         else -> scheduledTime(next.at)
     }
-    val goal = clock.alarms.firstOrNull { it.id == run.goalAlarmId }
-    val nextIsGoal = goal != null && goal == next?.alarm
+    val countdown = clock.alarms.firstOrNull { it.id == run.goalAlarmId || it.id == run.napAlarmId }
+    val nextIsGoal = countdown?.kind == AlarmKind.GOAL && countdown == next?.alarm
     StatLine(if (nextIsGoal) "Sleep goal alarm" else "Next alarm", alarmTime, palette.tertiary)
     if (next != null) AlarmSignal(next.alarm)
-    if (goal != null && !nextIsGoal && next != null) StatLine("Sleep goal alarm", scheduledTime(requireNotNull(goal.fixed)))
+    if (countdown != null && next != null) CountdownDetails(run, countdown, next)
     if (run.clockShift != 0L) Hint("The phone clock changed. Elapsed time and your recorded timeline stay continuous.")
     run.prefs.endRule.deadline(run)?.let { StatLine("Automatic finish", timeLabel(it + run.clockShift)) }
     if (run.powerNap && run.needsSensors) PowerNapHint(run, clock)
+}
+
+@Composable
+private fun CountdownDetails(run: Running, alarm: Alarm, next: Due) {
+    if (alarm != next.alarm) {
+        val label = if (alarm.kind == AlarmKind.GOAL) "Sleep goal alarm" else "Nap alarm"
+        StatLine(label, scheduledTime(requireNotNull(alarm.fixed)))
+    }
+    if (run.fixedWithoutSensor) {
+        Hint("No activity sensor was available at the start. This alarm uses a fixed time.", color = palette.tertiary)
+    }
 }
 
 @Composable

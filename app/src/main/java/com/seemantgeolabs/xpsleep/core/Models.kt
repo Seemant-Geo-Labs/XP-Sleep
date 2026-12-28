@@ -380,4 +380,6 @@ data class Running(
     val goalAlarmId: String? = null,
     /** End of a timed pause, on the session's original clock. Null means the user resumes manually. */
     val resumeAt: Long? = null,
+    /** The requested settling or wake window was unavailable when the alarm was armed. */
+    val fixedWithoutSensor: Boolean = false,
 )

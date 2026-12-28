@@ -168,6 +168,13 @@ class SensorWindow(
         if (snoring == true) snore++
     }
 
+    /** An interrupted microphone invalidates queued clips but keeps prior observations in the interval. */
+    @Synchronized internal fun loseMicrophone(status: String, sonar: Boolean) {
+        acousticRevision = AcousticRevision()
+        noise(null, null, status = status)
+        if (sonar) echoStatus = "Sonar stopped · microphone unavailable"
+    }
+
     /** Use the time of the Bluetooth callback, even if the main thread delivered it later. */
     @Synchronized fun pulse(value: HeartReading, elapsed: Long = clock()) {
         if (elapsed !in intervalStart..clock()) return
@@ -303,6 +310,7 @@ internal class SensorHub(
     private val context: Context, private val prefs: Preferences,
     private val time: () -> Long = ::now,
     echoCounter: EchoCounter? = null,
+    private val session: SessionSensors? = null,
     private val event: SoundDetection,
 ) : SensorEventListener, SensorSource {
     private val manager = context.getSystemService(SensorManager::class.java)
@@ -327,7 +335,7 @@ internal class SensorHub(
         for (input in prefs.bleInputs()) {
             links += BleLink(context, input, window).also { it.start() }
         }
-        if (prefs.usesMic) mic = Microphone(context, prefs, window, time, event).also { it.start() }
+        if (prefs.usesMic) mic = Microphone(context, prefs, window, time, event).also { it.start(session) }
     }
 
     override fun onSensorChanged(e: SensorEvent) {

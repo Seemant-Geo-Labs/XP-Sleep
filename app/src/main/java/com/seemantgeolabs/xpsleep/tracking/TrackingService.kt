@@ -1,6 +1,5 @@
 package com.seemantgeolabs.xpsleep.tracking
 
-import android.Manifest
 import android.app.PendingIntent
 import android.app.Service
 import android.content.*
@@ -15,8 +14,9 @@ import com.seemantgeolabs.xpsleep.audio.SoundService
 import com.seemantgeolabs.xpsleep.core.*
 import com.seemantgeolabs.xpsleep.data.SleepStore
 import com.seemantgeolabs.xpsleep.platform.*
+import com.seemantgeolabs.xpsleep.sensors.SessionSensors
 import com.seemantgeolabs.xpsleep.sensors.canConnect
-import com.seemantgeolabs.xpsleep.sensors.granted
+import com.seemantgeolabs.xpsleep.sensors.sensorAccess
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -214,8 +214,13 @@ class TrackingService : Service() {
         if (auto && !readyForAutoStart(data.prefs, resumed, intent.getBooleanExtra("smart", false), waited)) return
         clearWait()
         if (resumed && countdown) throw StartRejected("Review your unfinished session first. No new alarm was set.")
-        if (!resumed) startNew(data.prefs, requireNotNull(intent), auto)
-        startEngine(resumed)
+        val sensors = SessionSensors(this)
+        try {
+            val access = if (resumed) null else startNew(data.prefs, requireNotNull(intent), auto, sensors)
+            startEngine(access, sensors)
+        } finally {
+            sensors.takeInput()?.close()
+        }
     }
 
     private fun readyForAutoStart(prefs: Preferences, resumed: Boolean, smart: Boolean, waited: Boolean): Boolean {
@@ -235,7 +240,8 @@ class TrackingService : Service() {
         }
     }
 
-    private fun startEngine(resumed: Boolean) {
+    private fun startEngine(newAccess: SensorAccess?, sensors: SessionSensors) {
+        val resumed = newAccess == null
         val saved = requireNotNull(store.checkpoint())
         val clock = timebase().resume(saved.run.clock, SystemClock.elapsedRealtime(), saved.lastTime)
         val run = saved.run.copy(clock = clock)
@@ -250,15 +256,15 @@ class TrackingService : Service() {
             finish(false)
             return
         }
-        val mic = upgrade(run)
-        val engine = Tracker(this, scope, checkpoint, mic)
+        val access = newAccess ?: upgrade(run.prefs)
+        val engine = Tracker(this, scope, checkpoint, access.microphone, sensors)
         tracker = engine
         engine.start(resumed, battery.current)
-        val changed = engine.checkPause(engine.time())
+        engine.checkPause(engine.time())
         resumeTimer.set(engine.run)
         managePower(engine.run)
         val snapshot = engine.tick(engine.time())
-        if (changed || engine.run.savingPower != run.savingPower || engine.run.clockShift != run.clockShift) foreground(engine.run)
+        foreground(engine.run)
         notifications().cancel(BED_ID)
         if (!resumed && run.prefs.autoSound && !run.auto && !engine.run.savingPower && SoundService.current.value == null) {
             runCatching { SoundService.start(this, run.prefs) }
@@ -338,39 +344,44 @@ class TrackingService : Service() {
 
     private fun charging() = battery.current?.charging ?: getSystemService(BatteryManager::class.java).isCharging
 
-    private fun startNew(prefs: Preferences, intent: Intent, auto: Boolean) = try {
-        val defaults = intent.getStringExtra("nap")?.let { json.decodeFromString<NapSettings>(it).checked() }
-        val nap = defaults?.forSession(prefs)
+    private fun startNew(prefs: Preferences, intent: Intent, auto: Boolean, sensors: SessionSensors): SensorAccess = try {
+        val nap = intent.getStringExtra("nap")?.let { json.decodeFromString<NapSettings>(it).checked() }
         val goal = intent.getStringExtra("goal")?.let { json.decodeFromString<GoalAlarm>(it) }
         val chosen = prefs.forSession(nap != null, auto, intent.getBooleanExtra("smart", false))
+        val access = upgrade(chosen)
         val start = now()
-        val alarm = nap?.toAlarm(start, prefs) ?: goal?.toAlarm(start, prefs)
+        val countdown = prefs.sessionCountdown(start, nap, goal, access, battery.current, sensors::checkSonar)
+        val alarm = countdown?.alarm
         val run = Running(
             start, chosen, napMin = nap?.duration ?: 0, napAlarmId = alarm?.takeIf { nap != null }?.id,
             goalAlarmId = alarm?.takeIf { goal != null }?.id,
-            powerNap = nap?.waitForRest == true, auto = auto,
+            powerNap = countdown?.waitForRest == true, auto = auto,
+            fixedWithoutSensor = countdown?.fixedWithoutSensor == true,
             tags = intent.getStringArrayListExtra("tags").orEmpty(), clock = timebase(),
         )
-        store.begin(run, alarm, prefs, defaults)
+        store.begin(run, alarm, prefs, nap)
+        access
     } catch (e: IllegalArgumentException) {
         throw StartRejected(e.message ?: "Check Alarms and try again.")
     }
 
-    private fun upgrade(run: Running): Boolean {
-        if (run.prefs.usesBluetooth && canConnect() && Build.VERSION.SDK_INT >= 29)
+    /** Android can refuse a microphone foreground service even after granting the runtime permission. */
+    private fun upgrade(prefs: Preferences): SensorAccess {
+        val access = sensorAccess(prefs)
+        val before = types
+        if (prefs.usesBluetooth && canConnect() && Build.VERSION.SDK_INT >= 29)
             types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         val original = types
-        val mic = run.prefs.usesMic && granted(Manifest.permission.RECORD_AUDIO)
-        if (mic && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        val media = mic && (run.prefs.sonar || run.prefs.nudge) || run.prefs.lucidMin > 0
+        if (access.microphone && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        val media = access.microphone && (prefs.sonar || prefs.nudge) || prefs.lucidMin > 0
         if (media && Build.VERSION.SDK_INT >= 29) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         return try {
-            foreground(run)
-            mic
+            if (types != before) foreground(null)
+            access
         } catch (_: SecurityException) {
             types = original
-            foreground(run)
-            false
+            foreground(null)
+            access.copy(microphone = false)
         }
     }
 
