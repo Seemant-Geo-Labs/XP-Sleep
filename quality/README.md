@@ -17,7 +17,16 @@ The runner checks the emulator name and serial before installing. `--quiet-audio
 
 On memory-constrained hosts, add `--shards 12` to the full emulator command. AndroidJUnitRunner splits the suite across 12 successive processes. If a process stops, inspect the failed shard in `build/device-shards/` and restore the test device’s journal, alarms, permissions and volumes. Repeat the same command with `--resume` to retry unfinished shards. The runner checks the app and test APKs, serial, system image, shard count and individual result files. It publishes the combined input only after every shard passes. Run `python -m unittest discover -s quality -p test_shards.py` to check recovery without a device.
 
-For additional runs on the same build, use `--supplement NAME` to keep the main test log and write a separate log. With `--coverage`, these runs add execution data in `build/device-coverage/`. For example, after granting Usage access on the disposable emulator, rerun `--classes MissedNightFlowTest --coverage --supplement usage`, restore the original setting and generate the combined report. A new primary run with `--coverage` clears the previous execution data.
+For additional runs on the same build, use `--supplement NAME` to keep the main test log and write a separate log. With `--coverage`, these runs add execution data in `build/device-coverage/`. Both APKs must match the primary run. For example, after granting Usage access on the disposable emulator, rerun `--classes MissedNightFlowTest --coverage --supplement usage`, restore the original setting and generate the combined report. A new primary run with `--coverage` clears the previous execution data.
+
+To include Android 8.0, run the same APKs on a second disposable emulator after the primary run. Keep its microphone and camera permissions off. The runner checks the AVD name through the emulator console when Android leaves the name blank. It reads back both volume settings on older images as well.
+
+```sh
+python quality/emulator.py --serial emulator-5578 --avd XP_Sleep_API26 --coverage --shards 20 --quiet-audio --supplement api26
+./gradlew :app:combinedCoverage -Pcoverage=true
+```
+
+The second run keeps its progress in `build/device-shards-api26/`. If interrupted, restore the emulator state and repeat its command with `--resume`. The runner publishes `api26.ec` only after all shards pass. Run devices in sequence and close the second emulator before the Bluetooth tests.
 
 For acoustic tests, leave the app's microphone permission off for the main run. On an isolated Android 16 `ranchu` emulator, disable host microphone input, grant the app microphone access, then rerun with `--quiet-audio --classes AcousticFlowTest,CountdownAccessFlowTest,SonarRouteFlowTest,MicrophonePrivacyFlowTest --coverage --supplement microphone`. Set the media volume to zero and repeat with `--quiet-audio --classes SonarRouteFlowTest --coverage --supplement muted`. Restore the volume and permission afterward.
 
@@ -36,6 +45,10 @@ python quality/emulator.py --serial emulator-5576 --avd XP_Sleep_API36 --classes
 ```
 
 The full device suite takes several minutes. One test interrupts a ringing service twice, waits for the first backup to ring and verifies that Android schedules exactly one later attempt. Allow screen and notification access, keep the emulator unlocked for Compose tests and avoid interacting with it until the run finishes.
+
+For alarm recovery, run `--classes BlockedAlarmTest,BlockedAlarmFlowTest,AlarmFallbackTest,AlarmDeliveryTest,AlarmFaultTest --quiet-audio`. The tests simulate Android refusing a service start and foreground playback, check the original deadline in `AlarmManager`, then wait for Android to deliver the scheduled alarm. They also check notification actions, stale retries, late audio providers, vibration-only alarms and cleanup after dismissal. Check actual loudness on your phone.
+
+To check what happens when two commands arrive together, run `--classes BlockedAlarmTest,SoundDeliveryTest,TrackingControlTest,TrackerBoundaryTest --quiet-audio`. These tests queue a second command before Android finishes the first. They check that a canceled request stays silent, a new mix or alarm keeps playing and a new recording has its own controls. A crash, a stale notification or a missing session counts as a failure.
 
 ## Check the installable preview
 

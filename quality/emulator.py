@@ -51,21 +51,42 @@ def install(target: list[str]) -> None:
         subprocess.run(target + ["install", "-r", str(apk)], check=True)
 
 
+def avd_name(target: list[str]) -> str:
+    name = subprocess.check_output(target + ["shell", "getprop", "ro.boot.qemu.avd_name"], text=True).strip()
+    if name:
+        return name
+    # Older system images leave the property empty. Require the console's success line.
+    reply = subprocess.check_output(target + ["emu", "avd", "name"], text=True).splitlines()
+    return reply[0] if len(reply) == 2 and reply[1] == "OK" else ""
+
+
+def _read_volume(target: list[str], stream: str) -> tuple[int, list[str]]:
+    for service in (["cmd", "media_session"], ["media"]):
+        command = [*target, "shell", *service, "volume", "--stream", stream]
+        try:
+            output = subprocess.check_output([*command, "--get"], text=True, stderr=subprocess.STDOUT)
+        except subprocess.CalledProcessError:
+            continue
+        level = re.search(r"volume is (\d+) in range", output)
+        if level:
+            return int(level[1]), command
+    raise RuntimeError(f"Could not read volume for Android stream {stream}.")
+
+
 def volume(target: list[str], stream: str) -> int:
-    cmd = target + ["shell", "cmd", "media_session", "volume", "--stream", stream, "--get"]
-    level = re.search(r"volume is (\d+) in range", subprocess.check_output(cmd, text=True))
-    if level is None:
-        raise RuntimeError(f"Could not read volume for Android stream {stream}.")
-    return int(level[1])
+    return _read_volume(target, stream)[0]
 
 
 def set_volume(target: list[str], stream: str, level: int) -> None:
-    # Some Android images return success even when the media_session change was rejected.
-    for command in (["audio", "set-volume", stream], ["media_session", "volume", "--stream", stream, "--set"]):
-        subprocess.run(target + ["shell", "cmd", *command, str(level)], check=False, stdout=subprocess.DEVNULL)
-        if volume(target, stream) == level:
-            return
-    raise RuntimeError(f"Could not set Android stream {stream} to {level}.")
+    # Some images return success even when the change was rejected. Verify each write.
+    subprocess.run([*target, "shell", "cmd", "audio", "set-volume", stream, str(level)],
+                   check=False, stdout=subprocess.DEVNULL)
+    actual, command = _read_volume(target, stream)
+    if actual == level:
+        return
+    subprocess.run([*command, "--set", str(level)], check=False, stdout=subprocess.DEVNULL)
+    if volume(target, stream) != level:
+        raise RuntimeError(f"Could not set Android stream {stream} to {level}.")
 
 
 @contextmanager
@@ -96,11 +117,19 @@ def apk_id(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_name(supplement: str) -> None:
+    if supplement and (supplement.lower().startswith("shard-") or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", supplement)):
+        raise ValueError("Specify a simple name for the additional device run. Names starting with shard- are reserved.")
+
+
 def coverage_file(identity: str, supplement: str) -> Path:
     primary = ROOT / "build/device.ec"
     stamp = SUPPLEMENT / "apk.sha256"
+    tests = SUPPLEMENT / "test.sha256"
     if supplement:
-        if not primary.is_file() or not stamp.is_file() or stamp.read_text("ascii") != identity:
+        check_name(supplement)
+        if (not primary.is_file() or not stamp.is_file() or stamp.read_text("ascii") != identity
+                or not tests.is_file() or tests.read_text("ascii") != apk_id(TEST)):
             raise ValueError("Run the full coverage suite with these APKs before adding device variants.")
         return SUPPLEMENT / f"{supplement}.ec"
     SUPPLEMENT.mkdir(parents=True, exist_ok=True)
@@ -109,6 +138,7 @@ def coverage_file(identity: str, supplement: str) -> Path:
     for extra in SUPPLEMENT.glob("*.ec"):
         extra.unlink()
     stamp.write_text(identity, encoding="ascii")
+    tests.write_text(apk_id(TEST), encoding="ascii")
     return primary
 
 
@@ -146,10 +176,10 @@ def instrument(target: list[str], options: list[str], log: Path, identity: str) 
 
 
 def run_tests(target: list[str], classes: str, coverage: bool, supplement: str = "", profile: str = "") -> None:
-    if supplement and (supplement.lower().startswith("shard-") or not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", supplement)):
-        raise ValueError("Specify a simple name for the additional device run. Names starting with shard- are reserved.")
+    check_name(supplement)
     options = test_args(classes, profile)
     identity = apk_id(APP) if coverage else ""
+    tests = apk_id(TEST) if coverage else ""
     destination = coverage_file(identity, supplement) if coverage else None
     if destination and supplement:
         # A failed test process must never leave last run's execution data in the report.
@@ -157,15 +187,21 @@ def run_tests(target: list[str], classes: str, coverage: bool, supplement: str =
     log = ROOT / "build/reports" / (f"device-{supplement}.txt" if supplement else "device.txt")
     raw = instrument(target, options, log, identity)
     if destination:
+        if tests != apk_id(TEST):
+            raise RuntimeError("The test APK changed during the run. Rerun the coverage suite.")
         destination.write_bytes(raw)
 
 
-def run_shards(target: list[str], count: int, resume: bool) -> None:
+def run_shards(target: list[str], count: int, resume: bool, supplement: str = "") -> None:
+    check_name(supplement)
     identity, tests = apk_id(APP), apk_id(TEST)
     device = subprocess.check_output(target + ["shell", "getprop", "ro.build.fingerprint"], text=True).strip()
-    shards = Shards(ROOT / "build/device-shards", count)
+    suffix = f"-{supplement}" if supplement else ""
+    shards = Shards(ROOT / f"build/device-shards{suffix}", count)
     shards.start(f"{identity}\n{tests}\n{target[-1]}\n{device}", resume)
-    primary = coverage_file(identity, "")
+    destination = coverage_file(identity, supplement)
+    if supplement:
+        destination.unlink(missing_ok=True)
     for index in range(count):
         print(f"Android test shard {index + 1}/{count}", flush=True)
         if shards.completed(index):
@@ -175,7 +211,7 @@ def run_shards(target: list[str], count: int, resume: bool) -> None:
         shards.record(index, raw)
     if tests != apk_id(TEST) or identity != apk_id(APP):
         raise RuntimeError("An APK changed during the suite. Rebuild and run all shards again.")
-    total = shards.publish(primary, SUPPLEMENT, ROOT / "build/reports/device.txt")
+    total = shards.publish(destination, None if supplement else SUPPLEMENT, ROOT / f"build/reports/device{suffix}.txt")
     print(f"{total} Android tests passed across {count} shards.")
 
 
@@ -192,18 +228,24 @@ def main() -> None:
     args = parser.parse_args()
     if args.resume and not args.shards:
         parser.error("--resume requires --shards")
-    if args.shards and (not args.coverage or args.classes or args.supplement):
+    if args.shards and (not args.coverage or args.classes):
         parser.error("Use --shards with --coverage for the full suite only.")
     if args.classes and args.coverage and not args.supplement:
         parser.error("Use --supplement NAME for a partial coverage run.")
+    try:
+        check_name(args.supplement)
+        if args.supplement and args.coverage:
+            coverage_file(apk_id(APP), args.supplement)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     target = emulator(args.serial)
-    name = subprocess.check_output(target + ["shell", "getprop", "ro.boot.qemu.avd_name"], text=True).strip()
+    name = avd_name(target)
     if not name or name != args.avd:
         raise ValueError(f"Expected {args.avd}, found {name!r}. No tests were run.")
     install(target)
     with quiet_audio(target, args.quiet_audio):
         if args.shards:
-            run_shards(target, args.shards, args.resume)
+            run_shards(target, args.shards, args.resume, args.supplement)
         else:
             run_tests(target, args.classes, args.coverage, args.supplement)
 

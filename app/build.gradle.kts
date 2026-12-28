@@ -103,6 +103,7 @@ tasks.register<JavaExec>("mutationTest") {
             "--mutableCodePaths", "*kotlin-classes*debug",
             "--sourceDirs", file("src/main/java"), "--targetClasses", "com.seemantgeolabs.xpsleep.*",
             "--targetTests", "com.seemantgeolabs.xpsleep.*Test", "--threads", "2",
+            "--jvmArgs=-Xmx512m,-XX:ActiveProcessorCount=2",
             "--outputFormats", "XML,HTML", "--timestampedReports", "false")
     }
 }

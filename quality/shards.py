@@ -64,17 +64,25 @@ class Shards:
         log.with_suffix(".ec").write_bytes(raw)
         log.with_suffix(".passed").write_text(self._digest(index, raw), encoding="ascii")
 
-    def publish(self, primary: Path, extras: Path, report: Path) -> int:
+    def publish(self, primary: Path, extras: Path | None, report: Path) -> int:
         if not all(self.completed(index) for index in range(self.count)):
             raise RuntimeError("Incomplete Android suite. Check the device and resume the remaining shards.")
         logs = [self.log(i).read_text(encoding="utf8", errors="replace") for i in range(self.count)]
         total = sum(map(test_count, logs))
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text("\n".join(logs) + f"\nPassed: {total} tests in {self.count} shards\n", encoding="utf8")
-        for i in range(1, self.count):
-            shutil.copyfile(self.log(i).with_suffix(".ec"), extras / f"shard-{i}.ec")
-        # Gradle requires this file. Publish it last so a partial run can never look complete.
         temporary = primary.with_suffix(".pending")
-        shutil.copyfile(self.log(0).with_suffix(".ec"), temporary)
+        if extras is None:
+            # JaCoCo reads successive execution streams. Publish every shard of the
+            # additional device in one file, keeping the main device's shards intact.
+            with temporary.open("wb") as output:
+                for i in range(self.count):
+                    with self.log(i).with_suffix(".ec").open("rb") as raw:
+                        shutil.copyfileobj(raw, output)
+        else:
+            for i in range(1, self.count):
+                shutil.copyfile(self.log(i).with_suffix(".ec"), extras / f"shard-{i}.ec")
+            shutil.copyfile(self.log(0).with_suffix(".ec"), temporary)
+        # Gradle requires this file. Publish it last so a partial run can never look complete.
         temporary.replace(primary)
         return total

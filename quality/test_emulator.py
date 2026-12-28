@@ -67,6 +67,29 @@ class DeviceTest(TestCase):
             runner.set_volume(TARGET, "3", 1)
             self.assertEqual("media_session", execute.call_args.args[0][5])
 
+    def test_confirmed_volume_change_never_triggers_a_second_write(self) -> None:
+        with (patch("subprocess.run") as execute,
+              patch("subprocess.check_output", return_value="volume is 3 in range [0..7]") as read):
+            runner.set_volume(TARGET, "4", 3)
+            execute.assert_called_once_with([*TARGET, "shell", "cmd", "audio", "set-volume", "4", "3"],
+                                            check=False, stdout=subprocess.DEVNULL)
+            self.assertEqual(1, read.call_count)
+            self.assertEqual([*TARGET, "shell", "cmd", "media_session", "volume", "--stream", "4", "--get"],
+                             read.call_args.args[0])
+
+    def test_android_eight_uses_media_when_the_newer_shell_command_is_missing(self) -> None:
+        before = "volume is 6 in range [0..7]"
+        after = "volume is 1 in range [0..7]"
+        with patch("subprocess.run") as execute, patch("subprocess.check_output") as read:
+            read.side_effect = [subprocess.CalledProcessError(1, "cmd"), before, "Unknown command: volume", after]
+            runner.set_volume(TARGET, "4", 1)
+            command = [*TARGET, "shell", "media", "volume", "--stream", "4"]
+            self.assertEqual([*command, "--set", "1"], execute.call_args.args[0])
+            self.assertEqual([*command, "--get"], read.call_args.args[0])
+            self.assertEqual(4, read.call_count)
+            read.side_effect = ["Unknown command", before, "Unknown command", before]
+            self.assertRaisesRegex(RuntimeError, "stream 4", runner.set_volume, TARGET, "4", 1)
+
     def test_quiet_audio_restores_every_changed_stream_even_on_failure(self) -> None:
         with patch.object(runner, "volume") as read, patch.object(runner, "set_volume") as set_level:
             with runner.quiet_audio(TARGET, False):
@@ -114,6 +137,11 @@ class RunTest(TestCase):
         self.assertEqual(self.extras / "ble.ec", extra)
         extra.write_bytes(DATA)
         self.assertRaises(ValueError, runner.coverage_file, "other", "ble")
+        self.tests.write_bytes(b"updated")
+        self.assertRaises(ValueError, runner.coverage_file, key, "ble")
+        self.tests.write_bytes(b"b")
+        (self.extras / "test.sha256").unlink()
+        self.assertRaises(ValueError, runner.coverage_file, key, "ble")
         (self.extras / "apk.sha256").unlink()
         self.assertRaises(ValueError, runner.coverage_file, key, "ble")
         runner.coverage_file("other", "")
@@ -151,6 +179,15 @@ class RunTest(TestCase):
             self.assertEqual(DATA, self.primary.read_bytes())
             self.assertRaisesRegex(RuntimeError, "changed", runner.instrument, TARGET, [], self.root / "log", "different")
 
+    def test_changing_tests_during_an_unsharded_run_prevents_publication(self) -> None:
+        def change_tests(target: list[str], options: list[str], log: Path, identity: str) -> bytes:
+            self.tests.write_bytes(b"new tests")
+            return DATA
+
+        with patch.object(runner, "instrument", change_tests):
+            self.assertRaisesRegex(RuntimeError, "test APK changed", runner.run_tests, TARGET, "", True)
+        self.assertFalse(self.primary.exists())
+
     def test_shard_resumption_repeats_only_failed_shards_and_checks_both_apks(self) -> None:
         success = subprocess.CompletedProcess([], 0, PASS, b"")
         failed = subprocess.CompletedProcess([], 0, b"FAILURES!!!", b"")
@@ -183,12 +220,55 @@ class RunTest(TestCase):
             self.assertRaisesRegex(RuntimeError, "changed during", runner.run_shards, TARGET, 2, False)
         self.assertFalse(self.primary.exists())
 
+    def test_second_device_keeps_original_runs_and_publishes_only_after_all_shards_pass(self) -> None:
+        first = DATA + b"primary 0"
+        second = DATA + b"primary 1"
+        success = subprocess.CompletedProcess([], 0, PASS, b"")
+        failed = subprocess.CompletedProcess([], 0, b"FAILURES!!!", b"")
+        with patch("subprocess.run") as execute, patch("subprocess.check_output") as read:
+            read.side_effect = ["image", first, second, "other image", DATA, "other image", DATA + b"2", "other image"]
+            execute.side_effect = [success] * 7 + [failed, success, success]
+            runner.run_shards(TARGET, 2, False)
+            primary_log = (self.root / "build/reports/device.txt").read_bytes()
+            additional = self.extras / "api26.ec"
+            additional.write_bytes(DATA + b"old")
+            self.assertRaisesRegex(RuntimeError, "verification failed", runner.run_shards, TARGET, 2, False, "api26")
+            self.assertFalse(additional.exists())
+            self.assertEqual(first, self.primary.read_bytes())
+            self.assertEqual(second, (self.extras / "shard-1.ec").read_bytes())
+            runner.run_shards(TARGET, 2, True, "api26")
+            self.assertEqual(10, execute.call_count)
+            self.assertEqual(DATA + DATA + b"2", additional.read_bytes())
+            self.assertEqual(first, self.primary.read_bytes())
+            self.assertEqual(second, (self.extras / "shard-1.ec").read_bytes())
+            self.assertIn("Passed: 6 tests", (self.root / "build/reports/device-api26.txt").read_text("utf8"))
+            self.assertEqual(primary_log, (self.root / "build/reports/device.txt").read_bytes())
+            self.assertRaisesRegex(ValueError, "matching", runner.run_shards, TARGET, 2, True, "other")
+            self.assertTrue(additional.is_file())
+
+    def test_even_a_sharded_supplement_needs_a_safe_name_and_a_complete_primary(self) -> None:
+        args = SUITE + ["--coverage", "--shards", "2", "--supplement"]
+        with patch.object(runner, "emulator") as connect, redirect_stderr(io.StringIO()):
+            for invalid in ["api26", "../other", "shard-0", "Shard-31"]:
+                with patch.object(sys, "argv", args + [invalid]), self.assertRaises(SystemExit) as result:
+                    runner.main()
+                self.assertEqual(2, result.exception.code)
+            connect.assert_not_called()
+        runner.coverage_file(runner.apk_id(self.app), "").write_bytes(DATA)
+        with (patch.object(sys, "argv", args + ["api26"]), patch.object(runner, "emulator", return_value=TARGET),
+              patch.object(runner, "avd_name", return_value="XP_Sleep_API36"), patch.object(runner, "install"),
+              patch.object(runner, "run_shards") as run):
+            runner.main()
+            run.assert_called_once_with(TARGET, 2, False, "api26")
+
 
 class CommandTest(TestCase):
     def test_invalid_options_fail_before_contacting_adb(self) -> None:
         invalid = [["--resume"], ["--shards", "2"], ["--coverage", "--classes", "Test"],
                    ["--coverage", "--shards", "3", "--supplement", "usage"]]
-        with patch.object(runner, "emulator") as connect, redirect_stderr(io.StringIO()):
+        invalid.append(["--coverage", "--shards", "3", "--classes", "Test", "--supplement", "usage"])
+        with (patch.object(runner, "emulator") as connect, redirect_stderr(io.StringIO()),
+              patch.object(runner, "APP", Path("unavailable.apk"))):
             for args in invalid:
                 with patch.object(sys, "argv", SUITE + args), self.assertRaises(SystemExit) as failure:
                     runner.main()
@@ -197,7 +277,7 @@ class CommandTest(TestCase):
 
     def test_no_install_until_avd_matches_and_valid_commands_run_once(self) -> None:
         with (patch.object(runner, "emulator", return_value=TARGET), patch.object(runner, "install") as install,
-              patch("subprocess.check_output", side_effect=["", "other", "XP_Sleep_API36\n", "XP_Sleep_API36"]),
+              patch("subprocess.check_output", side_effect=["", "KO: unavailable", "other", "XP_Sleep_API36\n", "XP_Sleep_API36"]),
               patch.object(runner, "run_shards") as split, patch.object(runner, "run_tests") as run,
               patch.object(sys, "argv", SUITE)):
             for _ in range(2):
@@ -207,8 +287,23 @@ class CommandTest(TestCase):
             run.assert_called_once_with(TARGET, "", False, "")
             with patch.object(sys, "argv", SUITE + ["--coverage", "--shards", "4", "--resume"]):
                 runner.main()
-            split.assert_called_once_with(TARGET, 4, True)
+            split.assert_called_once_with(TARGET, 4, True, "")
             self.assertEqual([call(TARGET), call(TARGET)], install.call_args_list)
+
+    def test_older_system_images_require_a_confirmed_avd_name_from_the_emulator(self) -> None:
+        options = ["emulator.py", "--serial", SERIAL, "--avd", "XP_Sleep_API26"]
+        with (patch.object(runner, "emulator", return_value=TARGET), patch.object(runner, "install") as install,
+              patch("subprocess.check_output") as read, patch.object(runner, "run_tests") as run,
+              patch.object(sys, "argv", options)):
+            for name in ("", "other\nOK", "XP_Sleep_API26\nKO", "XP_Sleep_API26\nother\nOK", "XP_Sleep_API26"):
+                read.side_effect = ["", name]
+                self.assertRaises(ValueError, runner.main)
+            install.assert_not_called()
+            read.side_effect = ["\n", "XP_Sleep_API26\r\nOK\r\n"]
+            runner.main()
+            read.assert_called_with([*TARGET, "emu", "avd", "name"], text=True)
+            install.assert_called_once_with(TARGET)
+            run.assert_called_once_with(TARGET, "", False, "")
 
     def test_help_is_available_as_a_standalone_script(self) -> None:
         with (patch.object(sys, "argv", ["emulator.py", "--help"]), redirect_stdout(io.StringIO()) as output,
