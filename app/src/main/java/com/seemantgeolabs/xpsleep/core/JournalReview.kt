@@ -42,8 +42,10 @@ class JournalDays(history: List<Night>, val sleepDay: SleepDay = SleepDay()) {
 
     fun hasOverlap(date: LocalDate): Boolean = entries[date].orEmpty().any { it.id in conflicts }
 
-    fun matches(date: LocalDate, tag: String?): Boolean = tag == null ||
-        entries[date].orEmpty().any { entry -> entry.tags.any { it.equals(tag, ignoreCase = true) } }
+    fun matches(date: LocalDate, tag: String?): Boolean {
+        val key = tag?.lowercase() ?: return true
+        return entries[date].orEmpty().any { it.hasTagKey(key) }
+    }
 
     fun day(date: LocalDate, weight: Int = ReportOptions().durationWeight, tag: String? = null): DayTotal {
         val selected = if (hasOverlap(date) || !matches(date, tag)) emptyList() else entries[date].orEmpty()
@@ -54,3 +56,6 @@ class JournalDays(history: List<Night>, val sleepDay: SleepDay = SleepDay()) {
     fun through(date: LocalDate) = entries.keys.asSequence().filter { it <= date && !hasOverlap(it) }
         .sorted().map { day(it) }.toList()
 }
+
+/** Use the same whole-label lowercase mapping as the tag directory and bulk edits. */
+internal fun Night.hasTagKey(key: String) = tags.any { it.lowercase() == key }

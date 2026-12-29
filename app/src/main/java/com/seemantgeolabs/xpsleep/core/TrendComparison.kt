@@ -41,8 +41,9 @@ internal data class TagReading(val metric: TrendMetric, val withTag: PeriodMean,
 
 /** Attribute a tag to the main sleep that carried it. A tag on a nap belongs to that nap alone. */
 internal fun Trends.tagReadings(tag: String): List<TagReading> {
+    val key = tag.lowercase()
     val (with, without) = logged.filter { it.main != null }.partition { day ->
-        requireNotNull(day.main).tags.any { it.lowercase() == tag.lowercase() }
+        requireNotNull(day.main).hasTagKey(key)
     }
     return TrendMetric.entries.mapNotNull { metric ->
         val marked = metric.nightMean(with) ?: return@mapNotNull null

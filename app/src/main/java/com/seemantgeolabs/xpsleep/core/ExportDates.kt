@@ -39,17 +39,31 @@ internal class ExportDates(private val zone: ZoneId) {
         return emptyList()
     }
 
+    private class Endings(val times: List<Long>, val intervalStart: Long? = null) {
+        fun fits(start: Long, duration: Long): Boolean {
+            // A duration cannot move the start past the opening that identified the final interval.
+            if (intervalStart != null && start > intervalStart) return false
+            return times.any { it - start in 1000..MAX_NIGHT && abs(it - start - duration) < MINUTE }
+        }
+    }
+
     /** To is often truncated to a minute. Only recorded stops or interval ends can supply finer timing. */
-    private fun endCandidates(start: Long, raw: String, markers: List<Event>): List<Long> {
+    private fun endCandidates(start: Long, raw: String, markers: List<Event>): Endings {
         val times = candidates(raw)
-        if (markers.isEmpty() || !minuteTime.containsMatchIn(raw.trim())) return times
+        val reported = Endings(times)
+        if (times.isEmpty() || markers.isEmpty() || !minuteTime.containsMatchIn(raw.trim())) return reported
         val stops = times.mapNotNull { minute ->
             val range = maxOf(start, minute) until minute + MINUTE
             val stop = markers.lastOrNull { it.type == EventType.STOP && it.at in range } ?: return@mapNotNull null
             // The source may write the final stage boundary a few milliseconds after the stop.
-            markers.sourceEnd(start, stop.at, minOf(stop.at + 1000, minute + MINUTE))
+            markers.finalInterval(start, stop.at, minOf(stop.at + 1000, minute + MINUTE))?.last ?: stop.at
         }
-        return stops.ifEmpty { times.map { markers.sourceEnd(start, it, it + MINUTE) } }
+        if (stops.isNotEmpty()) return Endings(stops)
+        // A final interval in the repeated hour rules out an earlier ending. A duration can
+        // still choose a later occurrence when the last interval belongs to the first hour.
+        val pair = markers.finalInterval(start, times.first(), times.last() + MINUTE) ?: return reported
+        if (times.none { pair.last in it until it + MINUTE }) return reported
+        return Endings(listOf(pair.last) + times.filter { it > pair.last }, pair.first)
     }
 
     fun start(
@@ -63,13 +77,11 @@ internal class ExportDates(private val zone: ZoneId) {
         // Resolve a repeated hour only when the end and duration agree to the source's minute precision.
         val ends = endCandidates(first, to, markers)
         val duration = (hours * HOUR).toLong()
-        return beginnings.firstOrNull { start ->
-            ends.any { it - start in 1000..MAX_NIGHT && abs(it - start - duration) < MINUTE }
-        } ?: first
+        return beginnings.firstOrNull { ends.fits(it, duration) } ?: first
     }
 
     fun end(start: Long, to: String, hours: Double?, markers: List<Event> = emptyList()): Long {
-        val ends = endCandidates(start, to, markers)
+        val ends = endCandidates(start, to, markers).times
         val duration = hours?.let { (it * HOUR).toLong() }
         if (ends.isEmpty()) return start + requireNotNull(duration)
         val valid = ends.filter { it - start in 1000..MAX_NIGHT }

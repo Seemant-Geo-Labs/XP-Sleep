@@ -245,14 +245,14 @@ private fun Map<Long, SourceBoundary>.forEachInterval(accept: (IntervalKind, Lon
     }
 }
 
-/** Only a paired final boundary can supply seconds. A stage transition cannot end a recording. */
-internal fun List<Event>.sourceEnd(start: Long, fallback: Long, limit: Long): Long {
+/** Keep both marker timestamps. A stage transition cannot end a recording. */
+internal fun List<Event>.finalInterval(start: Long, earliest: Long, limit: Long): LongRange? {
     val times = filter { it.at in start until limit }.boundaries()
-    val last = times.entries.lastOrNull() ?: return fallback
-    if (last.key <= fallback || last.value.starts.isNotEmpty()) return fallback
-    var end = fallback
-    times.forEachInterval { _, _, at -> if (at == last.key) end = at }
-    return end
+    val last = times.entries.lastOrNull() ?: return null
+    if (last.key < earliest || last.value.starts.isNotEmpty()) return null
+    var interval: LongRange? = null
+    times.forEachInterval { _, from, at -> if (at == last.key) interval = from..at }
+    return interval
 }
 
 fun List<Event>.importedStages(): List<StageInterval> = buildList {
