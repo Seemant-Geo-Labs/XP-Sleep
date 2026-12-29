@@ -11,19 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
@@ -65,13 +61,6 @@ class MainActivity : ComponentActivity() {
         model.open(intent)
     }
 }
-
-private data class Tab(val page: Page, val label: String, val icon: ImageVector)
-private val tabs = listOf(
-    Tab(Page.SLEEP, "Sleep", Icons.Rounded.Bedtime), Tab(Page.ALARMS, "Alarms", Icons.Rounded.Alarm),
-    Tab(Page.SOUNDS, "Sounds", Icons.Rounded.GraphicEq), Tab(Page.JOURNAL, "Journal", Icons.AutoMirrored.Rounded.MenuBook),
-    Tab(Page.TRENDS, "Trends", Icons.Rounded.Insights),
-)
 
 @Composable
 private fun App(vm: SleepModel, data: Library) {
@@ -212,10 +201,10 @@ private fun Shell(vm: SleepModel, data: Library, live: Live, snack: SnackbarHost
     Scaffold(
         modifier = Modifier.imePadding(), containerColor = palette.surface,
         snackbarHost = { SnackbarHost(snack) },
-        bottomBar = { if (root && !wide) BottomBar(vm, page) },
+        bottomBar = { if (root && !wide) HomeBar(page, vm::home) },
     ) { padding ->
         Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-            if (wide && root) Rail(vm, page)
+            if (wide && root) HomeRail(page, vm::home)
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = width).fillMaxSize()) {
                     Header(vm, live.running != null)
@@ -226,30 +215,6 @@ private fun Shell(vm: SleepModel, data: Library, live: Live, snack: SnackbarHost
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun BottomBar(vm: SleepModel, page: Page) {
-    NavigationBar(containerColor = palette.surfaceContainerLow, tonalElevation = 0.dp) {
-        for (tab in tabs) NavigationBarItem(page == tab.page, { vm.home(tab.page) },
-            icon = { Icon(tab.icon, null) }, label = { Text(tab.label, maxLines = 1, style = face.labelSmall) },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = palette.onPrimaryContainer, selectedTextColor = palette.primary,
-                indicatorColor = palette.primaryContainer, unselectedIconColor = palette.onSurfaceVariant,
-            ))
-    }
-}
-
-@Composable
-private fun Rail(vm: SleepModel, page: Page) {
-    val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() < 410.dp }
-    NavigationRail(containerColor = palette.surfaceContainerLow, windowInsets = WindowInsets(0, 0, 0, 0)) {
-        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (tab in tabs) NavigationRailItem(page == tab.page, { vm.home(tab.page) },
-                icon = { Icon(tab.icon, if (compact) tab.label else null) },
-                label = if (compact) null else ({ Text(tab.label, style = face.labelSmall) }))
         }
     }
 }

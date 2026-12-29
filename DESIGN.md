@@ -159,7 +159,7 @@ Use display sizes for the clock and alarm times. Use a headline for the current 
 
 Use `Body` for scrolling content. Leave 20 dp on each side, 4 dp above the first item and 36 dp below the last. A section heading has 20 dp above it and 8 dp below it. Keep the system bars, display cutouts and keyboard clear.
 
-Below 600 dp, place Sleep, Alarms, Sounds, Journal and Trends in the bottom bar. At 600 dp, switch to a rail. In windows shorter than 410 dp, the rail uses icons with spoken names. Nested pages use a back arrow and Android Back.
+Below 600 dp, place Sleep, Alarms, Sounds, Journal and Trends in the bottom bar. At 600 dp, reserve 80 dp for the navigation rail. When the rail has less than 410 dp of usable height, show icons with spoken names. Size all five labels together so the longest name fits on one line, including at large font scales. Nested pages use a back arrow and Android Back.
 
 Sleep, Sounds and Trends can use up to 1050 dp. `AdaptiveBody` splits the available content into independently scrolling panes at 656 dp, or 780 dp when font scale exceeds 1.25. Other destinations use up to 730 dp. Measure available content after the rail and system insets.
 
@@ -174,7 +174,7 @@ Use the medium radius for primary buttons, tonal buttons and banners. Clip the l
 ## Components
 
 - **Clock.** `ui/Horizon.kt` draws an original vector landscape in a 380 × 246 coordinate space. Keep the time against the darker sky on the left. The moon stays round across aspect ratios. Tapping the scene opens the bedside clock.
-- **Actions.** `Primary` fills the available width with a minimum height of 58 dp. `Secondary` has a minimum height of 50 dp. Keep the icon and label together. Allow the height to grow with the text.
+- **Actions.** `Primary` fills the available width with a minimum height of 58 dp. `Secondary` has a minimum height of 50 dp. Keep the icon and label together. Center wrapped labels and allow the height to grow with the text.
 - **Rows and switches.** `ListRow` has a minimum height of 60 dp. Pair a short title with an optional explanation and one trailing control. A switch and its label share one touch target and one spoken state.
 - **Choices.** Wrap small sets of filter chips with an 8 dp horizontal gap. Long lists of timing options open in a scrollable menu. Show a check mark and expose the selected state to accessibility services.
 - **Warnings.** Place `Banner` next to the affected action. State what happened, how it affects the night and where the owner can fix it. Use a snackbar for brief confirmations.

@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.seemantgeolabs.xpsleep.core.json
@@ -152,7 +153,7 @@ fun Primary(label: String, icon: ImageVector, modifier: Modifier = Modifier, ena
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Icon(icon, null, Modifier.size(21.dp))
         Spacer(Modifier.width(8.dp))
-        Text(label, style = face.labelLarge)
+        Text(label, style = face.labelLarge, textAlign = TextAlign.Center)
     }
 }
 
@@ -161,7 +162,7 @@ fun Secondary(label: String, icon: ImageVector?, modifier: Modifier = Modifier, 
     FilledTonalButton(onClick, modifier.heightIn(min = 50.dp), enabled = enabled, shape = MaterialTheme.shapes.medium,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         if (icon != null) { Icon(icon, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)) }
-        Text(label, style = face.titleSmall)
+        Text(label, style = face.titleSmall, textAlign = TextAlign.Center)
     }
 }
 
@@ -187,7 +188,9 @@ fun <T> Choices(
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (choice in choices) {
-            FilterChip(selected == choice, { onSelect(choice) }, label = { Text(label(choice)) })
+            FilterChip(selected == choice, { onSelect(choice) }, label = {
+                Text(label(choice), Modifier.padding(vertical = 4.dp))
+            })
         }
     }
 }
