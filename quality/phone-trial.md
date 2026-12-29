@@ -72,6 +72,16 @@ python quality/phone_trial.py XP-Sleep-timeline.csv --alarm-after 5
 
 The signed difference compares the recorded alarm marker with five elapsed minutes from the start. A positive value means the marker came later. Use `480` for an eight-hour goal with no added time. Compare with your own observations of sound and vibration: the marker records what the app did, and the export cannot confirm what you heard.
 
+For a second trial, start another five-minute nap with the same settings. Snooze once for five minutes, lock the screen again, and dismiss the second ring. Export the original entry with event types and run:
+
+```sh
+python quality/phone_trial.py XP-Sleep-timeline.csv --alarm-after 5 --snooze 5
+```
+
+The first difference measures the countdown. The second measures the time from the snooze marker to the next alarm marker, minus the chosen snooze length. Time spent responding to the first ring stays out of the second measurement. Small differences can reflect how long Android takes to deliver and record each action.
+
+Use one fixed alarm and keep other XP-Sleep alarms outside the trial. The CSV omits alarm identifiers, so the checker can verify the sequence and snooze length but cannot tell whether another alarm rang instead. It rejects extra rings, missing responses, timeouts, and a snooze length that differs from the one you entered.
+
 ## Check transfers before changing phones
 
 Make an encrypted backup and keep the original journal. Restore to a spare device with an empty journal. Compare entry counts, settings, regular alarms, and a sample of timelines and recordings. Cancel test alarms on the spare device. For Sleep as Android imports, compare a few original records including a short trial, a night with awake time, and travel or clock changes where available. Keep the original export.

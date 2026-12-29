@@ -38,6 +38,12 @@ def nap(at: int = 300_012) -> io.StringIO:
                 event("NOTE", 317), event("ALARM", at), event("DISMISS", 302_000), event("STOP", 302_617))
 
 
+def snoozed(minutes: str = "1", *, start: int = 0, stop: int = 490_000) -> io.StringIO:
+    return data({"duration_ms": "490000"}, event("START", start), event("ALARM", 300_213),
+                event("SNOOZE", 307_810) | {"snooze_minutes": minutes}, event("CLOCK", 307_820),
+                event("ALARM", 367_785), event("DISMISS", 380_001), event("STOP", stop))
+
+
 class TimelineTest(TestCase):
     def test_partial_signals_zeroes_pauses_and_unknown_time_remain_distinct(self) -> None:
         trial = phone_trial.review(data(
@@ -128,6 +134,27 @@ class TimelineTest(TestCase):
                                             event("DISMISS", 2000), event("STOP", stop)))
             self.assertRaisesRegex(ValueError, "untrimmed", trial.alarm_delay, 5)
 
+    def test_one_snooze_uses_the_action_time_and_the_recorded_number_of_minutes(self) -> None:
+        trial = phone_trial.review(snoozed())
+        self.assertEqual((213, -25), trial.snooze_delays(5, 1))
+        self.assertRaisesRegex(ValueError, "one alarm", trial.alarm_delay, 5)
+        self.assertRaisesRegex(ValueError, "2880", trial.snooze_delays, 0, 1)
+        for minutes in (0, 61):
+            self.assertRaisesRegex(ValueError, "1 to 60", trial.snooze_delays, 5, minutes)
+        for recorded, expected in [("", 1), ("2", 1), ("1", 2)]:
+            review = phone_trial.review(snoozed(recorded))
+            self.assertRaisesRegex(ValueError, "snooze duration", review.snooze_delays, 5, expected)
+        for changed in (snoozed(start=1), snoozed(stop=489_999)):
+            self.assertRaisesRegex(ValueError, "untrimmed", phone_trial.review(changed).snooze_delays, 5, 1)
+
+    def test_snooze_check_requires_two_rings_one_snooze_and_a_final_dismissal(self) -> None:
+        for middle in [(), ("SNOOZE",), ("SNOOZE", "TIMEOUT"), ("SNOOZE", "ALARM", "ALARM"),
+                       ("SNOOZE", "ALARM", "SNOOZE", "ALARM"), ("ALARM", "SNOOZE"), ("DISMISS", "ALARM")]:
+            actions = [event(name, 2000 + i) for i, name in enumerate(middle)]
+            trial = phone_trial.review(data({}, event("START", 0), event("ALARM", 1000), *actions,
+                                            event("DISMISS", 10_000), event("STOP", 30_000)))
+            self.assertRaisesRegex(ValueError, "one snooze", trial.snooze_delays, 5, 1)
+
     def test_malformed_columns_mixed_records_and_missing_intervals_fail(self) -> None:
         header = ",".join(HEADER)
         for lines in ([], ["note,id"], [header + ",kind"], [header + ",note"], [header, "1,TRACKED"], [header]):
@@ -215,6 +242,30 @@ class TrialCommandTest(TestCase):
         self.assertIn("+12 ms", text)
         for value in ("2026", "NOTE", str(self.path)):
             self.assertNotIn(value, text)
+
+    def test_snooze_command_requires_a_countdown_and_prints_both_differences(self) -> None:
+        self.path.write_text(snoozed().getvalue(), encoding="utf8", newline="")
+        args = ["phone_trial.py", str(self.path), "--snooze", "1"]
+        with patch.object(sys, "argv", args), self.assertRaises(SystemExit):
+            phone_trial.main()
+        self.assertIn("--alarm-after", self.errors.getvalue())
+        self.assertEqual("", self.output.getvalue())
+        with patch.object(sys, "argv", args + ["--alarm-after", "5"]):
+            phone_trial.main()
+        text = self.output.getvalue()
+        self.assertIn("countdown: +213 ms", text)
+        self.assertIn("snooze: -25 ms", text)
+        self.assertNotIn("CLOCK", text)
+        self.assertNotIn(str(self.path), text)
+
+    def test_a_different_snooze_fails_without_suggesting_that_the_alarm_passed(self) -> None:
+        self.path.write_text(snoozed("4").getvalue(), encoding="utf8", newline="")
+        args = ["phone_trial.py", str(self.path), "--alarm-after", "5", "--snooze", "5"]
+        with patch.object(sys, "argv", args), self.assertRaises(SystemExit) as error:
+            phone_trial.main()
+        self.assertEqual(2, error.exception.code)
+        self.assertEqual("", self.output.getvalue())
+        self.assertIn("recorded snooze duration", self.errors.getvalue())
 
     def test_invalid_files_fail_without_echoing_their_contents(self) -> None:
         args = ["phone_trial.py", str(self.path)]

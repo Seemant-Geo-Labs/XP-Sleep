@@ -116,7 +116,7 @@ Zoom into 15 minutes or an hour for a closer look. The marks at the top of the c
 
 Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet. `offset_ms` counts milliseconds from the start and `duration_ms` gives the interval length. `GAP` rows mark time without a recorded interval. `INTERVAL` rows preserve pauses, changes to activity estimates and sparse readings. Imported stage intervals appear separately. Dates, local times with UTC offsets and event types are optional. The file omits notes, dreams, tags, ratings, identifiers and audio. This unencrypted analysis file cannot restore a journal entry.
 
-For a tracked session, the [local timeline checker](quality/phone-trial.md#check-a-timeline-on-your-computer) counts intervals with readings, finds the longest stretch without each signal and compares an alarm marker with a fixed countdown. You can run it on a computer without uploading the CSV.
+For a tracked session, the [local timeline checker](quality/phone-trial.md#check-a-timeline-on-your-computer) counts intervals with readings, finds the longest stretch without each signal and compares alarm markers with a fixed countdown and an optional snooze. You can run it on a computer without uploading the CSV.
 
 XP-Sleep keeps partial readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. The last motion or clear echo must be less than four seconds old and the last pulse less than 15 seconds old for XP-Sleep to use that signal. Each signal qualifies separately. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 

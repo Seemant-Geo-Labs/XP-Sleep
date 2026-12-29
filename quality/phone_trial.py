@@ -45,23 +45,26 @@ def check_activity(row: dict[str, str]) -> None:
         raise ValueError("Choose a tracked timeline without imported measurements.")
 
 
-def check_event(row: dict[str, str]) -> None:
+def check_event(row: dict[str, str]) -> int | None:
+    """Validate event details and return the requested snooze length, if recorded."""
     event = row["event_type"]
     if row["kind"] != "EVENT":
         if any(row[key] for key in ("event_type", "confidence_percent", "battery_percent", "charging", "snooze_minutes")):
             raise ValueError("Only event rows can contain event details.")
-        return
+        return None
     if event not in EVENTS or row["activity"]:
         raise ValueError("Invalid event row.")
+    snooze = None
     if row["snooze_minutes"]:
         if event != "SNOOZE":
             raise ValueError("Only a snooze can have a snooze duration.")
-        number(row["snooze_minutes"], 1, 60)
+        snooze = number(row["snooze_minutes"], 1, 60)
     for key in ("confidence_percent", "battery_percent"):
         if row[key]:
             number(row[key], 0, 100)
     if row["charging"] not in {"", "true", "false"}:
         raise ValueError("Invalid charging state.")
+    return snooze
 
 
 @dataclass
@@ -80,6 +83,7 @@ class Trial:
     _without_activity: int = 0
     _events: int = 0
     markers: list[tuple[str, int]] = field(default_factory=list)
+    _snooze_minutes: int | None = None
 
     def activity(self, row: dict[str, str], length: int) -> None:
         """Count elapsed time with usable activity readings, independently of estimated sleep."""
@@ -116,19 +120,24 @@ class Trial:
             raise ValueError("Snoring time needs a sound reading and must fit the interval.")
         self.activity(row, length)
 
+    def _event(self, event: str, at: int, length: int, snooze: int | None) -> None:
+        self._events += 1
+        if length or self._events > MAX_EVENTS:
+            raise ValueError("Invalid event row.")
+        if event in MARKERS:
+            self.markers.append((event, at))
+        if event == "SNOOZE":
+            self._snooze_minutes = snooze
+
     def add(self, row: dict[str, str], at: int) -> None:
-        kind, event, phase = row["kind"], row["event_type"], row["activity"]
+        kind, phase = row["kind"], row["activity"]
         length = number(row["duration_ms"])
         check_activity(row)
-        check_event(row)
+        snooze = check_event(row)
         if (kind != "INTERVAL" or phase == "PAUSED") and any(row[key] for key in (*READINGS, "sparse_signals")):
             raise ValueError("Only active tracking intervals can contain readings.")
         if kind == "EVENT":
-            self._events += 1
-            if length or self._events > MAX_EVENTS:
-                raise ValueError("Invalid event row.")
-            if event in MARKERS:
-                self.markers.append((event, at))
+            self._event(row["event_type"], at, length, snooze)
             return
         if not length or at != self.elapsed or at + length > MAX_MS:
             raise ValueError("Intervals and gaps must cover the timeline once, starting at zero.")
@@ -145,16 +154,32 @@ class Trial:
         self.signals(row, length)
         self.elapsed += length
 
-    def alarm_delay(self, minutes: int) -> int:
-        """Compare a single fixed countdown with its recorded alarm marker."""
+    def _first_delay(self, minutes: int, snoozed: bool) -> int:
         if not 1 <= minutes <= 2880:
             raise ValueError("Enter a countdown of 1 to 2880 minutes.")
-        if [name for name, _ in self.markers] != ["START", "ALARM", "DISMISS", "STOP"]:
+        extra = ["SNOOZE", "ALARM"] if snoozed else []
+        sequence = ["START", "ALARM", *extra, "DISMISS", "STOP"]
+        if [name for name, _ in self.markers] != sequence:
+            if snoozed:
+                raise ValueError("Include event types for two rings, one snooze and a final dismissal.")
             raise ValueError("Include event types for one alarm dismissed without snoozing or timing out.")
-        start, alarm, _, stop = self.markers
-        if start[1] != 0 or stop[1] != self.elapsed:
+        if self.markers[0][1] != 0 or self.markers[-1][1] != self.elapsed:
             raise ValueError("Use the original, untrimmed session for the countdown check.")
-        return alarm[1] - minutes * 60_000
+        return self.markers[1][1] - minutes * 60_000
+
+    def alarm_delay(self, minutes: int) -> int:
+        """Compare a single fixed countdown with its recorded alarm marker."""
+        return self._first_delay(minutes, False)
+
+    def snooze_delays(self, minutes: int, snooze: int) -> tuple[int, int]:
+        """Measure the second interval from the snooze action, excluding time spent ringing."""
+        first = self._first_delay(minutes, True)
+        if not 1 <= snooze <= 60:
+            raise ValueError("Enter a snooze duration of 1 to 60 minutes.")
+        if self._snooze_minutes != snooze:
+            raise ValueError("The recorded snooze duration is missing or differs from the requested duration.")
+        (_, pressed), (_, next_ring) = self.markers[2:4]
+        return first, next_ring - pressed - snooze * 60_000
 
     def summary(self) -> str:
         active = self.elapsed - self.duration["PAUSED"]
@@ -197,14 +222,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("timeline", type=Path)
     parser.add_argument("--alarm-after", type=int, metavar="MINUTES", help="Compare one fixed countdown with its marker.")
+    parser.add_argument("--snooze", type=int, metavar="MINUTES", help="Also compare one snooze with the next ring.")
     args = parser.parse_args()
+    if args.snooze is not None and args.alarm_after is None:
+        parser.error("Use --snooze with --alarm-after.")
     try:
         with args.timeline.open(encoding="utf-8-sig", newline="") as stream:
             trial = review(stream)
-        print(trial.summary())
+        report = [trial.summary()]
         if args.alarm_after is not None:
-            delay = trial.alarm_delay(args.alarm_after)
-            print(f"Alarm marker minus requested countdown: {delay:+d} ms. Check sound and vibration separately.")
+            second = None
+            if args.snooze is None:
+                delay = trial.alarm_delay(args.alarm_after)
+            else:
+                delay, second = trial.snooze_delays(args.alarm_after, args.snooze)
+            report.append(f"Alarm marker minus requested countdown: {delay:+d} ms.")
+            if second is not None:
+                report.append(f"Second alarm marker minus end of requested snooze: {second:+d} ms.")
+            report.append("Check sound and vibration separately.")
+        print("\n".join(report))
     except (OSError, UnicodeError, csv.Error):
         parser.error("Could not read the timeline. Use an unmodified UTF-8 CSV export.")
     except ValueError as error:
