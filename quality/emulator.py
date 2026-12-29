@@ -61,6 +61,40 @@ def install(target: list[str]) -> None:
         digest = subprocess.check_output([*target, "shell", "sha256sum", path], text=True, timeout=30)
         if digest.split() != [expected, path]:
             raise RuntimeError(f"The installed package does not match {apk.name}. Reinstall both APKs.")
+    wait_for_receivers(target)
+
+
+def wait_for_receivers(target: list[str]) -> None:
+    """Keep initial clock and package broadcasts out of interrupted-alarm tests."""
+    sdk = subprocess.check_output([*target, "shell", "getprop", "ro.build.version.sdk"], text=True, timeout=30).strip()
+    if sdk == "36":
+        result = subprocess.check_output([*target, "shell", "am", "wait-for-broadcast-barrier"], text=True, timeout=150)
+        if "Test barrier passed" not in result.splitlines():
+            raise RuntimeError("Android did not finish delivering startup broadcasts.")
+    elif sdk == "26":
+        _wait_for_radio_clock(target)
+
+
+def _wait_for_radio_clock(target: list[str]) -> None:
+    """The Android 8 emulator's second network time update can arrive after BOOT_COMPLETED."""
+    automatic = subprocess.check_output([*target, "shell", "settings", "get", "global", "auto_time"], text=True, timeout=30)
+    if automatic.strip() != "1":
+        return
+    alarms = subprocess.check_output([*target, "shell", "dumpsys", "alarm"], text=True, timeout=30)
+    elapsed = re.search(r"\bnowELAPSED=(\d+)\b", alarms)
+    changes = re.search(r"Num time change events: (\d+)", alarms)
+    if not elapsed or not changes:
+        raise RuntimeError("Could not read the Android 8 emulator clock state.")
+    if int(elapsed[1]) >= 120_000 or int(changes[1]) >= 2:
+        return
+    # Include existing messages so a time update between dumpsys and logcat still counts.
+    command = [*target, "logcat", "-b", "radio", "-m", "2", "-e", "NITZ: end=", "-s", "SST"]
+    try:
+        messages = subprocess.check_output(command, text=True, timeout=90)
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("No second network clock update. Retry after two minutes of emulator uptime.") from exc
+    if messages.count("NITZ: end=") < 2:
+        raise RuntimeError("The Android 8 emulator stopped reporting clock updates.")
 
 
 def avd_name(target: list[str]) -> str:

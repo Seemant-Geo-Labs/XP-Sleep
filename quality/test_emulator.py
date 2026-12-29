@@ -135,19 +135,59 @@ class RunTest(TestCase):
         app = f"/data/app/~~u5-==/{runner.PACKAGE}-Jx==/base.apk"
         tests = f"/data/app/{runner.PACKAGE}.test-_nA==/base.apk"
         results = [f"package:{app}\r\n", f"{runner.apk_id(self.app)}  {app}\n",
-                   f"package:{tests}\n", f"{runner.apk_id(self.tests)}  {tests}\n"]
+                   f"package:{tests}\n", f"{runner.apk_id(self.tests)}  {tests}\n", "36\n", "Test barrier passed\n"]
         with patch("subprocess.run") as execute, patch("subprocess.check_output", side_effect=results) as read:
             runner.install(TARGET)
             self.assertEqual([call([*TARGET, "install", "-r", str(apk)], check=True, timeout=120)
                               for apk in (self.app, self.tests)], execute.call_args_list)
             commands = [["pm", "path", runner.PACKAGE], ["sha256sum", app],
                         ["pm", "path", runner.PACKAGE + ".test"], ["sha256sum", tests]]
-            self.assertEqual([call([*TARGET, "shell", *args], text=True, timeout=30) for args in commands],
-                             read.call_args_list)
+            commands.append(["getprop", "ro.build.version.sdk"])
+            expected = [call([*TARGET, "shell", *args], text=True, timeout=30) for args in commands]
+            expected.append(call([*TARGET, "shell", "am", "wait-for-broadcast-barrier"], text=True, timeout=150))
+            self.assertEqual(expected, read.call_args_list)
             self.tests.unlink()
             execute.reset_mock()
             self.assertRaises(FileNotFoundError, runner.install, TARGET)
             execute.assert_not_called()
+
+    def test_android_sixteen_finishes_boot_and_package_broadcasts_before_testing(self) -> None:
+        with patch("subprocess.check_output") as read:
+            read.side_effect = ["36", "Waiting for receiver…\nTest barrier passed\n"]
+            runner.wait_for_receivers(TARGET)
+            for bad in ("", "Unknown command", "Broadcast barrier timed out"):
+                read.side_effect = ["36", bad]
+                self.assertRaisesRegex(RuntimeError, "broadcasts", runner.wait_for_receivers, TARGET)
+            read.side_effect = ["35"]
+            runner.wait_for_receivers(TARGET)
+
+    def test_android_eight_clock_change_cannot_restart_interrupted_playback_mid_test(self) -> None:
+        clock = "  nowRTC=123 nowELAPSED=47171\n  Num time change events: 1\n"
+        updates = "SST: NITZ: end=34540 dur=5\nSST: NITZ: end=54560 dur=4\n"
+        with patch("subprocess.check_output") as read:
+            read.side_effect = ["26", "1", clock, updates]
+            runner.wait_for_receivers(TARGET)
+            self.assertEqual([
+                call([*TARGET, "shell", "getprop", "ro.build.version.sdk"], text=True, timeout=30),
+                call([*TARGET, "shell", "settings", "get", "global", "auto_time"], text=True, timeout=30),
+                call([*TARGET, "shell", "dumpsys", "alarm"], text=True, timeout=30),
+                call([*TARGET, "logcat", "-b", "radio", "-m", "2", "-e", "NITZ: end=", "-s", "SST"],
+                     text=True, timeout=90),
+            ], read.call_args_list)
+            for result in ("", updates.splitlines()[0], subprocess.TimeoutExpired("logcat", 90)):
+                read.side_effect = ["26", "1", clock, result]
+                self.assertRaisesRegex(RuntimeError, "clock", runner.wait_for_receivers, TARGET)
+
+    def test_android_eight_leaves_a_settled_or_manually_set_clock_untouched(self) -> None:
+        with patch("subprocess.check_output") as read:
+            for data in ("nowELAPSED=120000\nNum time change events: 1", "nowELAPSED=55000\nNum time change events: 2"):
+                read.side_effect = ["26\n", "1\n", data]
+                runner.wait_for_receivers(TARGET)
+            read.side_effect = ["26", "0"]
+            runner.wait_for_receivers(TARGET)
+            for bad in ("", "nowELAPSED=47000", "Num time change events: 0"):
+                read.side_effect = ["26", "1", bad]
+                self.assertRaisesRegex(RuntimeError, "clock", runner.wait_for_receivers, TARGET)
 
     def test_install_requires_a_single_valid_base_apk_path_before_reading_the_file(self) -> None:
         base = "package:/data/app/folder/base.apk"

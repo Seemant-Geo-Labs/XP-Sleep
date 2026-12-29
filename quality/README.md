@@ -15,6 +15,8 @@ python quality/metrics.py coverage
 
 The runner checks the emulator name and serial, then compares the SHA-256 digest of each installed APK with its local file. It expects a single APK for the app and one for the tests. `--quiet-audio` temporarily limits the emulator’s media and alarm volumes to 1 and restores them on exit.
 
+On Android 16, the runner waits for Android to deliver boot and package broadcasts. On a freshly booted Android 8 emulator with automatic time enabled, it also checks for a second network clock update. A clock change during the lost-playback test can restart the original alarm before the backup comes due. If the image lacks a simulated modem, start the tests after two minutes of emulator uptime.
+
 The runner writes the instrumentation log to `build/reports/device.txt` and Android execution data to `build/device.ec`. Keep the source, build options and APKs unchanged between the JVM and device runs. The combined report checks the debug APK fingerprint. If JaCoCo reports a class mismatch, rebuild and rerun both suites. The HTML report is at `app/build/reports/combinedCoverage/index.html`.
 
 On memory-constrained hosts, add `--shards 12` to the full emulator command. AndroidJUnitRunner splits the suite across 12 successive processes. If a process stops, inspect the failed shard in `build/device-shards/` and restore the test device’s journal, alarms, permissions and volumes. Repeat the same command with `--resume` to retry unfinished shards. The runner checks the app and test APKs, serial, system image, shard count and individual result files. It publishes the combined input only after every shard passes. Run `python -m unittest discover -s quality -p test_shards.py` to check recovery without a device.
