@@ -55,7 +55,11 @@ internal fun CountdownAccessHint(prefs: Preferences, fixedTime: String) {
     var access by remember(context, prefs) { mutableStateOf(context.sensorAccess(prefs)) }
     ObserveAudioSettings(sensors = true) { access = context.sensorAccess(prefs) }
     val battery = currentBattery()
-    if (access.supportsActivity(prefs, battery)) return
+    if (access.copy(bluetooth = false).supportsActivity(prefs, battery)) return
+    if (access.supportsActivity(prefs, battery)) {
+        Hint("With pulse alone, XP-Sleep may count time awake as rest.", color = palette.tertiary)
+        return
+    }
     val reason = when {
         battery?.conserve(prefs.batteryReserve, false) == true -> " Battery reserve is on."
         prefs.sonar && access.microphone && !access.speaker -> " For sonar, disconnect headphones and check media volume."

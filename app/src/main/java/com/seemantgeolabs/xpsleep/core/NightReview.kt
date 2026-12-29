@@ -46,6 +46,20 @@ private fun List<Sample>.restRanges(): List<IntRange> {
     return ranges
 }
 
+internal val Sample.onlyPulseSignal get() = activityPulse != null && activity == null
+
+/** Count only the automatic estimate. Corrections can start or interrupt a stretch of rest. */
+internal fun Session.pulseOnlyRestSeconds(): Int {
+    if (night.source != Source.TRACKED || night.sleepSec == 0) return 0
+    val seconds = samples.restRanges().sumOf { range ->
+        range.sumOf { i ->
+            val sample = samples[i]
+            if (sample.estimatedPhase == null && sample.onlyPulseSignal) sample.seconds else 0
+        }
+    }
+    return minOf(night.sleepSec, seconds)
+}
+
 class NightReview(samples: List<Sample>) {
     private val ranges = samples.restRanges()
     private val stretches = ranges.map { range ->

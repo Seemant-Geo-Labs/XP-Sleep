@@ -10,6 +10,32 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AwakeFlowTest : TrackingFixture() {
+    @Test fun pulseOnlyTimeIsVisibleInTheReportUntilTheOwnerCorrectsIt() {
+        val start = now() - 188 * DAY
+        val samples = List(4) { i ->
+            Sample(start + 30_000 * i, 30, Phase.QUIET, bpm = 68, movement = if (i == 3) 0 else null)
+        }
+        val settings = Preferences(bleAddress = "11:22:33:44:55:66")
+        val session = Analysis.finish(Running(start, settings), start + 2 * MINUTE, samples, emptyList())
+        store.save(session)
+        ui.runOnUiThread { ui.activity.startActivity(Intent(ui.activity, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("page", "detail").putExtra("id", session.night.id)) }
+        val warning = "XP-Sleep counted 1 min 30 s of sleep from pulse alone. This can include time awake. Use Edit timeline to correct it."
+        waitFor(warning)
+        ui.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        tap("Pulse")
+        waitFor("Quiet · pulse only")
+        tap("Edit timeline")
+        tap("Save correction")
+        waitFor("2 min adjusted by hand.")
+        ui.onNodeWithText(warning).assertDoesNotExist()
+        waitFor("Awake · adjusted by hand")
+        tap("Use estimate")
+        tap("Save correction")
+        waitFor(warning)
+        assertEquals(session, store.session(session.night.id))
+    }
+
     @Test fun changeRulesWithoutEnablingOptionalSensorsAndReset() {
         tap("Tracking setup")
         tap("Awake detection")

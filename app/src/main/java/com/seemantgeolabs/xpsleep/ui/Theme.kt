@@ -179,6 +179,10 @@ fun minutesText(min: Int): String {
     return if (min < 0) "−$s" else s
 }
 fun secondsText(sec: Int) = if (sec < 60) "$sec s" else minutesText(sec / 60)
+
+internal fun exactSecondsText(seconds: Int) = if (seconds < 60 || seconds % 60 == 0) secondsText(seconds)
+    else "${minutesText(seconds / 60)} ${seconds % 60} s"
+
 fun elapsed(millis: Long): String {
     val secs = (millis / 1000).coerceAtLeast(0)
     return "%02d:%02d:%02d".format(Locale.ROOT, secs / 3600, secs / 60 % 60, secs % 60)

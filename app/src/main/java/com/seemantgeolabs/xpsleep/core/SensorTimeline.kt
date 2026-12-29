@@ -74,8 +74,9 @@ class SensorTimeline(private val session: Session) {
                 "$label · adjusted by hand"
             }
             sample.awakeCause != null -> "Awake · ${sample.awakeCause.label}"
-            sample.measured -> "Activity estimate · ${sample.phase.label}"
-            else -> sample.phase.label
+            !sample.measured -> sample.phase.label
+            sample.onlyPulseSignal -> "${sample.phase.label} · pulse only"
+            else -> "Activity estimate · ${sample.phase.label}"
         }
     }
 }

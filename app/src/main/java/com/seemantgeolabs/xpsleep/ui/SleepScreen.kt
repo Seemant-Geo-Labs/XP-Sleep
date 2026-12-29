@@ -117,7 +117,7 @@ private fun SceneTime(run: Running?, at: Long, narrow: Boolean) {
     Column(Modifier.padding(start = 20.dp, top = if (narrow) 14.dp else 21.dp, end = 12.dp)) {
         if (run == null) WallClock(at.local(), large, narrow)
         else Text(elapsed(at - run.start), color = Color.White, style = if (large || narrow) face.headlineMedium else face.displaySmall)
-        Text(sceneCaption(run, at), color = Color(0xFFE4EEFF), style = if (narrow) face.labelMedium else face.titleSmall,
+        Text(sceneCaption(run, at, large && narrow), color = Color(0xFFE4EEFF), style = if (narrow) face.labelMedium else face.titleSmall,
             modifier = Modifier.padding(start = 2.dp))
     }
 }
@@ -125,6 +125,7 @@ private fun SceneTime(run: Running?, at: Long, narrow: Boolean) {
 @Composable
 private fun WallClock(local: java.time.ZonedDateTime, large: Boolean, narrow: Boolean) {
     val style = when {
+        large && narrow -> face.headlineLarge
         large -> face.displaySmall
         narrow -> face.displayMedium
         else -> face.displayLarge
@@ -138,8 +139,8 @@ private fun WallClock(local: java.time.ZonedDateTime, large: Boolean, narrow: Bo
 }
 
 @Composable
-private fun sceneCaption(run: Running?, at: Long) = when {
-    run == null -> at.local().format(stamp("EEEE, MMM d"))
+private fun sceneCaption(run: Running?, at: Long, compact: Boolean) = when {
+    run == null -> at.local().format(stamp(if (compact) "EEE, MMM d" else "EEEE, MMM d"))
     at >= run.finishLimit -> "Time limit reached"
     run.finishesDuringPause -> "Finishes in ${elapsed(run.finishLimit - at)}"
     run.resumeDue(at) -> "Timed pause ended"

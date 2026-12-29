@@ -19,12 +19,8 @@ import com.seemantgeolabs.xpsleep.alarms.AlarmClock
 import com.seemantgeolabs.xpsleep.alarms.vibrator
 import com.seemantgeolabs.xpsleep.core.*
 
-/** A shortened ring can leave a delay like 2 min 50 s. Keep the seconds in alarm controls. */
-internal fun alarmSeconds(seconds: Int) = if (seconds < 60 || seconds % 60 == 0) secondsText(seconds)
-    else "${minutesText(seconds / 60)} ${seconds % 60} s"
-
 internal val Alarm.soundDelayLabel: String?
-    get() = delaySound.takeIf { it > 0L }?.let { "Sound after ${alarmSeconds((it / 1000).toInt())}" }
+    get() = delaySound.takeIf { it > 0L }?.let { "Sound after ${exactSecondsText((it / 1000).toInt())}" }
 
 @Composable
 internal fun AlarmSignal(alarm: Alarm) {
@@ -35,7 +31,7 @@ internal fun AlarmSignal(alarm: Alarm) {
 @Composable
 internal fun PlaybackTime(title: String, seconds: Int, allowOff: Boolean = false, change: (Int) -> Unit) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
-    fun label(time: Int) = if (time == 0) "Off" else alarmSeconds(time)
+    fun label(time: Int) = if (time == 0) "Off" else exactSecondsText(time)
     Box {
         ListRow(null, title, null, tail = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -132,11 +128,11 @@ internal fun PlaybackSummary(alarm: Alarm) {
     if (delay == 0L && vibration == 0L && !shortened && alarm.fadeSec < 60) return
     Gap(8)
     if (shortened) Hint("XP-Sleep shortened the delay or fade to fit the ringing time.", color = palette.tertiary)
-    if (vibration > 0) Hint("Vibration starts after ${alarmSeconds((vibration / 1000).toInt())}.")
-    val reaches = alarmSeconds(((delay + alarm.fadeMillis) / 1000).toInt())
+    if (vibration > 0) Hint("Vibration starts after ${exactSecondsText((vibration / 1000).toInt())}.")
+    val reaches = exactSecondsText(((delay + alarm.fadeMillis) / 1000).toInt())
     if (delay > 0) {
         val fade = if (alarm.fadeSec == 0) "" else " It reaches the chosen volume after $reaches."
-        Hint("Sound starts after ${alarmSeconds((delay / 1000).toInt())}.$fade", color = palette.tertiary)
+        Hint("Sound starts after ${exactSecondsText((delay / 1000).toInt())}.$fade", color = palette.tertiary)
     } else if (alarm.fadeSec > 0) {
         Hint("Sound reaches the chosen volume after $reaches.")
     }

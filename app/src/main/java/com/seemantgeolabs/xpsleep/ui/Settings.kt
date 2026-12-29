@@ -233,15 +233,17 @@ fun AboutScreen() {
     var license by rememberSaveable { mutableStateOf(false) }
     var font by rememberSaveable { mutableStateOf(false) }
     Body {
-        Text("XP-Sleep 0.1.0", style = face.headlineSmall)
+        Text("XP-Sleep ${BuildConfig.VERSION_NAME}", style = face.headlineSmall)
         Hint("Seemant Geo Labs · MIT License")
         Section("How tracking works")
         Text("Every 30 seconds, XP-Sleep combines motion, echoes and available heart readings. It labels rest, movement and likely awake time. Very still means several quiet minutes. A phone cannot confirm sleep stages.")
         Gap()
+        Text("Your pulse can stay steady while you’re awake. With pulse alone, XP-Sleep can overestimate sleep and miss awakenings. Check the timeline against what you remember.")
+        Gap()
         Text("A brief signal can appear on a chart without counting toward sleep. Motion and pulse each need readings covering at least half the interval. Sonar needs clear echoes in at least 80% of frames.")
         Gap()
         val weight = LocalPrefs.current.reports.durationWeight
-        Text("A smart alarm can ring early after renewed movement in the wake window. The scheduled time remains the deadline. Your score gives up to $weight points for reaching your goal and ${100 - weight} for the share of measured time asleep.")
+        Text("A smart alarm can ring early after renewed activity in the wake window. The scheduled time remains the deadline. Your score gives up to $weight points for reaching your goal and ${100 - weight} for estimated sleep efficiency.")
         Section("Reading the results")
         Text("Breathing estimates use repeated changes in a stable sonar echo. Pulse and oxygen come from your sensor. HRV is the root mean square of successive differences between beat intervals.")
         Gap()

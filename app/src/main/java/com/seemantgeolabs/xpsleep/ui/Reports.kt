@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.seemantgeolabs.xpsleep.*
@@ -29,7 +31,7 @@ fun DetailScreen(vm: SleepModel, id: String) = LoadSession(vm, id) { session, ve
         return@LoadSession
     }
     Body {
-        ReportHeading(night)
+        ReportHeading(session)
         if (night.source == Source.TIMER) TimerSummary(vm, session, version)
         if (session.events.any { it.type == EventType.CLOCK }) {
             Gap()
@@ -97,7 +99,7 @@ private fun ActivityTimeline(vm: SleepModel, session: Session, version: ByteArra
         Section("Activity timeline")
         PhaseStrip(session.samples, n.start, n.end)
         Gap()
-        Hint("Movement and stillness estimate rest. They can’t confirm deep or REM sleep.")
+        Hint("Activity estimates can’t confirm deep or REM sleep.")
         val corrected = session.samples.filter { it.estimatedPhase != null }.sumOf { it.seconds }
         if (corrected > 0) Hint("${secondsText(corrected)} adjusted by hand.", color = palette.primary)
     }
@@ -108,7 +110,9 @@ private fun ActivityTimeline(vm: SleepModel, session: Session, version: ByteArra
 }
 
 @Composable
-private fun ReportHeading(night: Night) {
+private fun ReportHeading(session: Session) {
+    val night = session.night
+    val pulseOnly = remember(session) { session.pulseOnlyRestSeconds() }
     val caption = when (night.source) {
         Source.MANUAL -> "Entered by hand"
         Source.TRACKED -> when {
@@ -126,6 +130,7 @@ private fun ReportHeading(night: Night) {
             val value = when {
                 night.pendingTimer -> secondsText(night.totalSec)
                 !night.hasSleepEstimate -> "Unmeasured"
+                pulseOnly > 0 -> exactSecondsText(night.sleepSec)
                 else -> secondsText(night.sleepSec)
             }
             Text(value, style = face.headlineLarge)
@@ -137,6 +142,11 @@ private fun ReportHeading(night: Night) {
     Text("${timeLabel(night.start, night.zoneId)} – ${timeLabel(night.end, night.zoneId)} · ${night.zone}",
         style = face.bodyMedium, color = palette.onSurfaceVariant)
     ReportDay(night)
+    if (pulseOnly > 0) {
+        Gap()
+        Hint("XP-Sleep counted ${exactSecondsText(pulseOnly)} of sleep from pulse alone. This can include time awake. Use Edit timeline to correct it.",
+            color = palette.tertiary)
+    }
     if (night.unknownSec > 0 && !night.pendingTimer) {
         Gap()
         Banner("${secondsText(night.unknownSec)} had no usable activity signal. That time is excluded from the sleep estimate.", warn = true)
@@ -316,11 +326,12 @@ private fun TrendOverview(vm: SleepModel, data: Trends, index: JournalDays, chan
 private fun DateRange(data: Trends, today: LocalDate, earlier: Boolean, change: (LocalDate) -> Unit) {
     val context = LocalContext.current
     val from = data.start.format(stamp(if (data.start.year == data.until.year) "MMM d" else "MMM d, yyyy"))
+    val until = data.until.format(stamp("MMM d, yyyy"))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         PaddedIcon(Icons.Rounded.ChevronLeft, "Earlier", earlier) { change(data.start.minusDays(1)) }
         TextButton({ context.pickDate(data.until, change) }, Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 3.dp)) {
-            Text("$from – ${data.until.format(stamp("MMM d, yyyy"))}", style = face.titleSmall)
+            shape = MaterialTheme.shapes.small, contentPadding = PaddingValues(6.dp)) {
+            Text("$from – $until", textAlign = TextAlign.Center, style = face.titleSmall.copy(lineBreak = LineBreak.Heading))
         }
         PaddedIcon(Icons.Rounded.ChevronRight, "Later", data.until < today) { change(data.until.plusDays(data.days.toLong())) }
     }

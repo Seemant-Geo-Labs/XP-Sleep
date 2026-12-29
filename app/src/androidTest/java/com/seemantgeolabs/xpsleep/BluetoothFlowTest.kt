@@ -73,6 +73,20 @@ class BluetoothFlowTest : TrackingFixture() {
         ui.onNodeWithText(oxygen.name).assertDoesNotExist()
     }
 
+    @Test fun showThePulseLimitationWhenThePrimarySensorIsTheOnlyActivitySource() {
+        store.configure { it.copy(bleAddress = Accessory.STRAP.address) }
+        tap("Tracking setup")
+        waitFor("Forget")
+        val warning = "Pulse alone can miss time awake. If the phone is on your mattress, turn on Phone motion too."
+        ui.onNodeWithText(warning).assertDoesNotExist()
+        tap("Phone motion")
+        waitFor(warning)
+        ui.onNodeWithText(warning).performScrollTo().assertIsDisplayed()
+        tap("Forget")
+        waitFor("Turn on motion, sonar or heart rate for sleep estimates. Use Timer only to log sleep by hand.")
+        ui.onNodeWithText(warning).assertDoesNotExist()
+    }
+
     private fun forgetOximeter() {
         ui.waitUntil(5000) { store.state.value.prefs.bleAddress.isEmpty() }
         val only = store.state.value.prefs

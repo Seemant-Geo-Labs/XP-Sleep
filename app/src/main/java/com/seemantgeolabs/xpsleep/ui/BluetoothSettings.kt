@@ -32,6 +32,11 @@ internal fun BluetoothSettings(vm: SleepModel, prefs: Preferences) {
     if (primary) {
         ListRow(Icons.Rounded.Bluetooth, prefs.bleName.ifBlank { "Primary sensor" }, prefs.bleAddress,
             tail = { TextButton({ vm.settings { it.copy(bleAddress = "", bleName = "") } }) { Text("Forget") } })
+        if (!prefs.motion && !prefs.sonar) {
+            Hint("Pulse alone can miss time awake. If the phone is on your mattress, turn on Phone motion too.",
+                color = palette.tertiary)
+            Gap(8)
+        }
     }
     if (oxygen != null) {
         ListRow(Icons.Rounded.Bloodtype, oxygen.name.ifBlank { "Oximeter" }, "${oxygen.address} · Oxygen only")

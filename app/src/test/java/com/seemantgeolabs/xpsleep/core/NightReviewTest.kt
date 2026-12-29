@@ -15,6 +15,57 @@ class NightReviewTest {
         id = "earlier$days", start = start - days * DAY, end = today.end - days * DAY,
     )
 
+    @Test fun pulseOnlyTimeUsesTheSignalsThatQualifiedInEachRestInterval() {
+        val pulse = Sample(start, 30, Phase.QUIET, bpm = 64, lux = 4, oxygen = 98)
+        val intervals = listOf(
+            pulse.copy(phase = Phase.MOVING), pulse, pulse.copy(phase = Phase.MOVING, seconds = 24),
+            pulse.copy(movement = 0), pulse.copy(echo = 0), pulse.copy(bpm = null, movement = 1),
+            pulse.copy(movement = 0, echo = 0, sparse = setOf(SignalMetric.MOVE, SignalMetric.SONAR)),
+            pulse.copy(phase = Phase.UNKNOWN, sparse = setOf(SignalMetric.HEART)),
+            pulse.copy(phase = Phase.MOVING), pulse.copy(phase = Phase.AWAKE, awakeCause = AwakeCause.PULSE),
+            pulse.copy(phase = Phase.PAUSED), pulse.copy(seconds = 17),
+        ).mapIndexed { i, s -> s.copy(at = start + 30_000 * i) }
+        val session = Analysis.finish(Running(start, Preferences()), start + 6 * MINUTE, intervals, emptyList())
+        assertEquals(191, session.night.sleepSec)
+        assertEquals(101, session.pulseOnlyRestSeconds())
+        val cursor = SensorTimeline(session)
+        assertEquals("Quiet · pulse only", cursor.activityAt(intervals[1].at))
+        assertEquals("Restless · pulse only", cursor.activityAt(intervals[2].at))
+        assertEquals("Activity estimate · Quiet", cursor.activityAt(intervals[3].at))
+        assertEquals("Quiet · pulse only", cursor.activityAt(intervals[6].at))
+        assertEquals("Unmeasured", cursor.activityAt(intervals[7].at))
+        assertEquals("Awake · Sustained pulse rise", cursor.activityAt(intervals[9].at))
+        assertEquals("Paused", cursor.activityAt(intervals[10].at))
+        assertFalse(intervals[7].onlyPulseSignal)
+    }
+
+    @Test fun editingARestPeriodUpdatesPulseOnlyTimeWithoutRewritingTheReadings() {
+        val pulses = List(3) { i -> Sample(start + i * MINUTE, 60, Phase.QUIET, bpm = 61 + i) }
+        val samples = listOf(pulses[0], pulses[1].copy(phase = Phase.MOVING), pulses[2].copy(phase = Phase.AWAKE))
+        val original = Analysis.finish(Running(start, Preferences()), start + 3 * MINUTE, samples, emptyList())
+        assertEquals(120, original.pulseOnlyRestSeconds())
+        val asleep = Timeline.correct(original, 2..2, Correction.REST)
+        assertEquals(180, asleep.night.sleepSec)
+        assertEquals(120, asleep.pulseOnlyRestSeconds())
+        assertEquals("Asleep · adjusted by hand", SensorTimeline(asleep).activityAt(samples.last().at))
+        val awake = Timeline.correct(asleep, 0..0, Correction.AWAKE)
+        assertEquals(60, awake.night.sleepSec)
+        assertEquals(0, awake.pulseOnlyRestSeconds())
+        assertEquals(samples.map { it.bpm }, awake.samples.map { it.bpm })
+        assertEquals(original, Timeline.correct(awake, 0..2, Correction.RESET))
+    }
+
+    @Test fun pulseOnlyTimeCannotExceedTheSavedEstimateOrReinterpretImportedData() {
+        val pulse = Sample(start, 30, Phase.QUIET, bpm = 63)
+        val tracked = Analysis.finish(Running(start, Preferences()), start + 29_999, listOf(pulse), emptyList())
+        assertEquals(29, tracked.pulseOnlyRestSeconds())
+        assertEquals(0, tracked.copy(samples = emptyList()).pulseOnlyRestSeconds())
+        assertEquals(0, tracked.copy(night = tracked.night.copy(sleepSec = 0)).pulseOnlyRestSeconds())
+        for (source in listOf(Source.SLEEP_AS_ANDROID, Source.MANUAL)) {
+            assertEquals(0, tracked.copy(night = tracked.night.copy(source = source)).pulseOnlyRestSeconds())
+        }
+    }
+
     @Test fun wholeSecondSamplesMayOverrunTheEndByLessThanASecond() {
         val run = Running(start, Preferences())
         val sample = Sample(start + 1000, 30, Phase.QUIET, bpm = 63)

@@ -31,13 +31,16 @@ class BluetoothCountdownFlowTest : TrackingFixture() {
         tap("Take a nap")
         waitFor("Wait for rest")
         val hint = ui.onAllNodesWithText("Without sensor access", substring = true)
+        val pulse = ui.onAllNodesWithText("With pulse alone, XP-Sleep may count time awake as rest.")
         hint.assertCountEquals(if (radioOn) 0 else 1)
+        pulse.assertCountEquals(if (radioOn) 1 else 0)
         val toggle = radioOn && Build.HARDWARE == "ranchu" && Build.VERSION.SDK_INT >= 36
         var armed: Due? = null
         try {
             if (toggle) {
                 setRadio(false, settings)
                 ui.waitUntil(10_000) { hint.fetchSemanticsNodes().size == 1 }
+                pulse.assertCountEquals(0)
             }
             assertNull(clock.book.armed)
             assertNull(store.open().active)

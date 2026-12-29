@@ -136,7 +136,7 @@ private fun RingHeading(ring: Ring, due: Due, book: ClockState, t: Long, age: Lo
             style = face.titleMedium, color = palette.tertiary, textAlign = TextAlign.Center)
     }
     val untilSound = alarm.delaySound - age
-    if (untilSound > 0) Hint("Sound starts in ${alarmSeconds(((untilSound + 999) / 1000).toInt())}")
+    if (untilSound > 0) Hint("Sound starts in ${exactSecondsText(((untilSound + 999) / 1000).toInt())}")
 }
 
 @Composable

@@ -142,7 +142,7 @@ fun SleepScore(n: Night) {
                 Gap(18)
                 val time = secondsText(n.totalSec - n.unknownSec)
                 ScorePart("Efficiency", score.efficiencyPoints, score.efficiencyWeight,
-                    "${n.efficiency}% asleep across $time in bed with known sleep status. Unmeasured time stays out of this calculation.")
+                    "Estimated sleep accounts for ${n.efficiency}% of $time in bed. This calculation leaves out unmeasured time.")
                 Gap(18)
                 Hint("The total uses unrounded points. Change the weights in Settings → Score and trends. Your morning rating stays separate.")
             }
