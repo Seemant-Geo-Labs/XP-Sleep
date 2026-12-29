@@ -1,0 +1,14 @@
+// Opt in with -I quality/replay.gradle. Keep replay results separate from the app's tests and coverage.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.layout.buildDirectory.set(project.rootProject.layout.buildDirectory.dir('pulse-replay'))
+        project.pluginManager.withPlugin('com.android.application') {
+            project.android.sourceSets.test.java.srcDir(project.rootProject.file('quality/replay'))
+        }
+        project.tasks.withType(Test).configureEach {
+            outputs.upToDateWhen { false }
+            outputs.doNotCacheIf('Check the reference files on every replay') { true }
+            testLogging.showStandardStreams = true
+        }
+    }
+}

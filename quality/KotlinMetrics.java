@@ -102,12 +102,16 @@ public final class KotlinMetrics {
     }
 
     private void run(KtPsiFactory factory) throws IOException {
-        try (var files = Files.walk(Path.of("app/src"))) {
-            var kotlin = files.filter(path -> path.toString().endsWith(".kt")).sorted().toList();
-            for (var path : kotlin) measure(path, factory);
-            System.out.printf("%d Kotlin files, longest %d lines, %d declarations and lambdas%n",
-                kotlin.size(), longest, functions.size());
+        int count = 0;
+        for (var root : List.of("app/src", "quality/replay")) {
+            try (var files = Files.walk(Path.of(root))) {
+                var kotlin = files.filter(path -> path.toString().endsWith(".kt")).sorted().toList();
+                for (var path : kotlin) measure(path, factory);
+                count += kotlin.size();
+            }
         }
+        System.out.printf("%d Kotlin files, longest %d lines, %d declarations and lambdas%n",
+            count, longest, functions.size());
         if (functions.isEmpty()) throw new IllegalStateException("Run from the XP-Sleep project root.");
         functions.stream().sorted(Comparator.comparingDouble(Result::difficulty).reversed()).limit(12)
             .forEach(item -> System.out.printf(Locale.ROOT, "%.2f %s%n", item.difficulty(), item.location()));
