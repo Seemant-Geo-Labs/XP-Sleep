@@ -88,7 +88,9 @@ Also check the system picker itself on a disposable device. Add a manual entry w
 python quality/preview.py
 ```
 
-The check uses Android Build Tools 35.0.0 by default. Use `--build-tools PATH` for another installed version that supports `zipalign -P 16`. It verifies the signature, package, Android versions, alarm permissions, optional hardware, privacy settings, bundled model and licenses. It checks 16 KiB alignment in the APK and in each native library.
+The check uses Android Build Tools 35.0.0 by default. Use `--build-tools PATH` for another installed version that supports `zipalign -P 16`. It verifies the signature, package, Android versions, alarm permissions, optional hardware, privacy settings, bundled model, Manrope font and licenses. It checks 16 KiB alignment in the APK and in each native library.
+
+The checker follows the application’s `dataExtractionRules` reference to the compiled XML in the APK. It checks the storage exclusions for cloud backup and device transfer separately, including the journal, audio and device-protected alarm data. Before switching phones, export an encrypted backup yourself.
 
 The check reads the merged manifest in the APK. The alarm activity, service and receiver must be private and available before the first unlock. The alarm receiver must handle both boot broadcasts, app updates, clock and time zone changes, and changes to exact alarm access. The checker also verifies the foreground service types and permissions for alarms, screen-off tracking, audio and Bluetooth. Check actual delivery after a restart and an update on your phone.
 

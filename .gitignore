@@ -9,6 +9,16 @@ local.properties
 *.jks
 *.keystore
 *.hprof
+# Private sleep data copied into a checkout for local review
+*.xpsleep
+XP-Sleep-*.csv
+XP-Sleep-*.pdf
+XP-Sleep-*.wav
+XP-Sleep-*.zip
+sleep-export*.csv
+sleep-export*.zip
+sleep.db
+sleep.db-*
 hs_err_pid*.log
 replay_pid*.log
 __pycache__/

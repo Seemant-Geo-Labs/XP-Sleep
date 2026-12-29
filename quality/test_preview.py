@@ -27,8 +27,22 @@ BADGING = "\n".join([
     *(f"uses-permission: name='android.permission.FOREGROUND_SERVICE_{item}'"
       for item in ("MICROPHONE", "CONNECTED_DEVICE", "SPECIAL_USE")),
 ])
-FLAGS = "\n".join(f"android:{name}(0x01010000)=false"
+FLAGS = "\n".join(f"    A: android:{name}(0x01010000)=false"
                   for name in ("allowBackup", "extractNativeLibs", "fullBackupContent", "usesCleartextTraffic"))
+RULE_ID = "0x7f0d0001"
+REFERENCE = f"    A: android:dataExtractionRules(0x0101063e)=@{RULE_ID}"
+RESOURCES = (f"    resource {RULE_ID} xml/extraction_rules\n"
+             "      () (file) res/Z0.xml type=XML\n"
+             "    resource 0x7f0d0002 xml/shortcuts\n"
+             "      () (file) res/xml/shortcuts.xml type=XML\n")
+DOMAINS = ("root", "database", "sharedpref", "file", "external", "device_root", "device_database",
+           "device_sharedpref", "device_file")
+EXCLUDE = ('        E: exclude (line=4)\n          A: domain="{name}" (Raw: "{name}")\n'
+           '          A: path="." (Raw: ".")\n')
+EXCLUSIONS = "".join(EXCLUDE.format(name=name) for name in DOMAINS)
+CLOUD = "    E: cloud-backup (line=3)\n" + EXCLUSIONS
+TRANSFER = "    E: device-transfer (line=14)\n" + EXCLUSIONS
+RULES = "E: data-extraction-rules (line=2)\n" + CLOUD + TRANSFER
 COMPONENTS = {"activity": "AlarmActivity", "service": "AlarmService", "receiver": "AlarmReceiver"}
 ACTIONS = ("android.intent.action.LOCKED_BOOT_COMPLETED", "android.intent.action.BOOT_COMPLETED",
            "android.intent.action.MY_PACKAGE_REPLACED", "android.intent.action.TIME_SET",
@@ -49,7 +63,9 @@ TRACKING = ('    E: service (line=95)\n'
             f'      A: android:name(0x01010003)="{preview.PACKAGE}.tracking.TrackingService"\n'
             '      A: android:exported(0x01010010)=false\n'
             '      A: android:foregroundServiceType(0x01010599)=0x40000092\n')
-MANIFEST = FLAGS + "\n" + TRACKING + "".join(component(kind, name) for kind, name in COMPONENTS.items()) + FILTER
+APPLICATION = "  E: application (line=79)\n" + FLAGS + "\n" + REFERENCE + "\n"
+MANIFEST = APPLICATION + TRACKING + "".join(component(kind, name) for kind, name in COMPONENTS.items()) + FILTER
+DUMPS = [SIGNER, BADGING, MANIFEST, RESOURCES, RULES]
 
 
 def library(wide: bool, alignment: int = 16384, address: int = 16384, kind: int = 1) -> bytes:
@@ -86,6 +102,46 @@ class MetadataTest(TestCase):
         for permission in preview.ALARM:
             self.assertRaisesRegex(ValueError, permission, preview.check_manifest,
                                    BADGING.replace(permission, ""), MANIFEST)
+
+    def test_only_the_application_can_supply_its_privacy_flags_and_backup_reference(self) -> None:
+        self.assertEqual(RULE_ID, preview.check_manifest(BADGING, MANIFEST))
+        for bad in (MANIFEST.replace(APPLICATION, ""), MANIFEST + APPLICATION,
+                    MANIFEST.replace(REFERENCE, "") + REFERENCE, MANIFEST.replace("=@", "="),
+                    MANIFEST.replace(REFERENCE, REFERENCE + "\n" + REFERENCE)):
+            self.assertRaises(ValueError, preview.check_manifest, BADGING, bad)
+        for line in FLAGS.splitlines():
+            moved = MANIFEST.replace(line, "") + "\n" + line
+            self.assertRaisesRegex(ValueError, "false", preview.check_manifest, BADGING, moved)
+
+    def test_uses_the_compiled_resource_id_and_rejects_alternate_rules(self) -> None:
+        self.assertEqual("res/Z0.xml", preview.extraction_file(RESOURCES, RULE_ID))
+        regular = "res/xml/extraction_rules.xml"
+        self.assertEqual(regular, preview.extraction_file(RESOURCES.replace("res/Z0.xml", regular), RULE_ID))
+        extra = "      (v34) (file) res/G7.xml type=XML\n"
+        for bad in ("", RESOURCES.replace(RULE_ID, "0x7f0d0003"), RESOURCES.replace("extraction_rules", "unrelated"),
+                    RESOURCES + RESOURCES, RESOURCES.replace("()", "(v31)"), RESOURCES.replace("res/Z0", "../other"),
+                    RESOURCES.replace("type=XML\n", "type=XML\n" + extra)):
+            self.assertRaisesRegex(ValueError, "resource", preview.extraction_file, bad, RULE_ID)
+
+    def test_cloud_and_device_transfer_must_each_exclude_every_storage_domain(self) -> None:
+        preview.check_exclusions(RULES)
+        preview.check_exclusions(RULES.replace(CLOUD + TRANSFER, TRANSFER + CLOUD))
+        for group, section in (("cloud-backup", CLOUD), ("device-transfer", TRANSFER)):
+            for name in DOMAINS:
+                wrong = section.replace(f'domain="{name}"', 'domain="other"')
+                self.assertRaises(ValueError, preview.check_exclusions, RULES.replace(section, wrong))
+                missing = section.replace(EXCLUDE.format(name=name), "")
+                self.assertRaisesRegex(ValueError, rf"^Missing {group} exclusions: {name}\.$",
+                                       preview.check_exclusions, RULES.replace(section, missing))
+            for wrong in ("", section * 2, section.replace('path="."', 'path="clips"', 1),
+                          section.replace("E: exclude", "E: include", 1), section + EXCLUSIONS):
+                self.assertRaises(ValueError, preview.check_exclusions, RULES.replace(section, wrong))
+        for bad in ("", RULES * 2, RULES.replace("data-extraction-rules", "backup"),
+                    RULES.replace("device-transfer", "cloud-backup"), RULES + "unexpected",
+                    RULES.replace("          A: domain", "    A: domain", 1),
+                    RULES.replace("          A: path", '          A: path="."\n          A: path', 1),
+                    RULES + "            E: include (line=55)\n"):
+            self.assertRaises(ValueError, preview.check_exclusions, bad)
 
     def test_each_alarm_component_must_be_private_and_available_before_unlock(self) -> None:
         preview.check_manifest(BADGING, MANIFEST + component("service", "AnotherService"))
@@ -162,6 +218,10 @@ class PackageTest(TestCase):
         self.assets = self.root / "assets"
         self.assets.mkdir()
         self.entries: dict[str, bytes] = {}
+        self.font = self.root / "res/font/manrope.ttf"
+        self.font.parent.mkdir(parents=True)
+        self.font.write_bytes(b"Manrope fixture")
+        self.entries["res/-z.ttf"] = self.font.read_bytes()
         for name in ("yamnet.tflite", "NOTICE.txt", "Manrope-OFL.txt", "Apache-2.0.txt"):
             data = name.encode("ascii")
             (self.assets / name).write_bytes(data)
@@ -185,6 +245,11 @@ class PackageTest(TestCase):
         (self.assets / "yamnet.tflite").write_bytes(b"different model")
         self.assertRaisesRegex(ValueError, "changed asset", preview.check_contents, self.apk, self.assets)
 
+    def test_bundled_font_must_match_the_local_font_even_after_resource_shrinking(self) -> None:
+        self.entries["res/-z.ttf"] = b"different font"
+        self.pack()
+        self.assertRaisesRegex(ValueError, "Manrope", preview.check_contents, self.apk, self.assets)
+
     def test_rejects_compressed_model_and_libraries_and_duplicate_files(self) -> None:
         for name, message in (("assets/yamnet.tflite", "audio model uncompressed"),
                               ("lib/arm64-v8a/libtensorflowlite_jni.so", "Compressed library: lib/arm64-v8a/")):
@@ -200,12 +265,14 @@ class PackageTest(TestCase):
                 "--sha256", preview.apk_id(self.apk).upper()]
         with (patch.object(sys, "argv", args), patch.dict(os.environ, JAVA_HOME="jdk"),
               patch.object(preview, "ASSETS", self.assets), redirect_stdout(io.StringIO()) as output,
-              patch("subprocess.check_output", side_effect=[SIGNER, BADGING, MANIFEST]) as inspect,
+              patch("subprocess.check_output", side_effect=DUMPS) as inspect,
               patch("subprocess.run") as align):
             preview.main()
         command = inspect.call_args_list[0].args[0]
         self.assertEqual(Path("jdk/bin"), command[0].parent)
         self.assertEqual(self.root / "lib/apksigner.jar", command[2])
+        self.assertEqual(["dump", "resources", self.apk], inspect.call_args_list[3].args[0][1:])
+        self.assertEqual(["dump", "xmltree", self.apk, "--file", "res/Z0.xml"], inspect.call_args_list[4].args[0][1:])
         self.assertEqual(["-c", "-P", "16", "4", self.apk], align.call_args.args[0][1:])
         self.assertTrue(align.call_args.kwargs["check"])
         self.assertIn(preview.apk_id(self.apk), output.getvalue())
@@ -223,7 +290,7 @@ class PackageTest(TestCase):
             self.assertRaisesRegex(ValueError, "differs", preview.verify, self.apk, self.root, "ef" * 32)
             self.assertEqual("java", inspect.call_args.args[0][0])
         with (patch.object(preview, "ASSETS", self.assets),
-              patch("subprocess.check_output", side_effect=[SIGNER, BADGING, MANIFEST] * 2),
+              patch("subprocess.check_output", side_effect=DUMPS * 2),
               patch("subprocess.run") as align):
             with patch.object(preview, "apk_id", side_effect=["before", "after"]):
                 self.assertRaisesRegex(RuntimeError, "changed", preview.verify, self.apk, self.root, None)
