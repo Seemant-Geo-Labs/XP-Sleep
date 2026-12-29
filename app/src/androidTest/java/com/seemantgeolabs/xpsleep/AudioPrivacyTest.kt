@@ -13,13 +13,13 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AudioPrivacyTest {
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val openModel = { SoundClassifier(InstrumentationRegistry.getInstrumentation().targetContext) }
     private val levelOnly = SoundSettings(levels = SoundCategory.entries.associateWith { Sensitivity.OFF })
     private val record = Preferences(noise = true, clips = true, soundDetection = levelOnly)
     private val signal = ShortArray(SoundClassifier.SIZE) { if (it % 2 == 0) 9000 else -9000 }
 
     private fun window(receive: (ShortArray) -> Unit) =
-        SoundWindow(context, true, { event, pcm ->
+        SoundWindow(openModel, true, { event, pcm ->
             assertEquals(EventType.NOISE, event.type)
             receive(requireNotNull(pcm))
         }, { db, snoring, status ->
@@ -62,7 +62,7 @@ class AudioPrivacyTest {
 
     @Test fun failedAnalysisDiscardsThePendingClipEvenWhenTheCallerClosesTheStream() {
         var readings = 0
-        val input = SoundWindow(context, true, { _, _ -> fail("Incomplete clip was delivered") },
+        val input = SoundWindow(openModel, true, { _, _ -> fail("Incomplete clip was delivered") },
             { _, _, status ->
                 assertEquals("Listening", status)
                 if (++readings == 2) error("Window closed")
@@ -95,7 +95,7 @@ class AudioPrivacyTest {
         val received = mutableListOf<ShortArray>()
         val fresh = ShortArray(signal.size) { 7100 }
         AcousticFrames(readings, 16_000, null).use { frames ->
-            frames.listen(context, record, { 100_000 + elapsed }) { event, pcm, revision ->
+            frames.listen(openModel, record, { 100_000 + elapsed }) { event, pcm, revision ->
                 assertSame(readings.acousticRevision, revision)
                 assertEquals(EventType.NOISE, event.type)
                 assertEquals(101_960L, event.at)
@@ -121,7 +121,7 @@ class AudioPrivacyTest {
     @Test fun closingBeforeTheNextFrameCannotDeliverADiscardedClip() {
         val readings = SensorWindow { 0L }
         AcousticFrames(readings, 16_000, null).use { frames ->
-            frames.listen(context, record, ::now) { _, _, _ -> fail("Stale recording") }
+            frames.listen(openModel, record, ::now) { _, _, _ -> fail("Stale recording") }
             frames.feed(signal, 0)
             assertNotNull(readings.signals().db)
             readings.discardInterval()
@@ -132,7 +132,7 @@ class AudioPrivacyTest {
     @Test fun losingMicrophoneAccessDiscardsTheUnfinishedClipAndRetainsEarlierLevels() {
         val readings = SensorWindow { 0L }
         AcousticFrames(readings, 16_000, null).use { frames ->
-            frames.listen(context, record, ::now) { _, _, _ -> fail("A partial recording escaped after microphone loss") }
+            frames.listen(openModel, record, ::now) { _, _, _ -> fail("A partial recording escaped after microphone loss") }
             frames.feed(signal, 0)
             frames.feed(ShortArray(16_000) { 18 }, 960)
             assertNotNull(readings.signals().db)
@@ -149,7 +149,7 @@ class AudioPrivacyTest {
             var position = 0
             lateinit var buffer: ShortArray
             AcousticFrames(readings, 16_000, null).use { frames ->
-                frames.listen(context, record, ::now) { _, _, _ -> fail("A recording escaped a stopped input") }
+                frames.listen(openModel, record, ::now) { _, _, _ -> fail("A recording escaped a stopped input") }
                 fun capture() = frames.capture({ position / 16L }) { block ->
                     buffer = block
                     block.fill(9000)
@@ -171,7 +171,7 @@ class AudioPrivacyTest {
         val faint = ShortArray(signal.size) { if (it % 2 == 0) 3 else -3 }
         val silent = ShortArray(signal.size)
         AcousticFrames(readings, 16_000, null).use { frames ->
-            frames.listen(context, record, ::now) { _, _, _ -> fail("Quiet input produced a clip") }
+            frames.listen(openModel, record, ::now) { _, _, _ -> fail("Quiet input produced a clip") }
             fun feed(pcm: ShortArray) {
                 elapsed += signal.size / 16
                 frames.feed(pcm, elapsed)
@@ -199,7 +199,7 @@ class AudioPrivacyTest {
             val received = mutableListOf<ShortArray>()
             val fresh = ShortArray(signal.size) { 6010 }
             AcousticFrames(readings, 16_000, null).use { frames ->
-                frames.listen(context, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
+                frames.listen(openModel, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
                 frames.feed(signal, 1000)
                 frames.feed(fresh, 1000 + gap)
             }
@@ -214,7 +214,7 @@ class AudioPrivacyTest {
         val silence = ShortArray(Sonar.FRAME)
         val second = ShortArray(Sonar.FRAME) { 6400 }
         AcousticFrames(readings, Sonar.RATE, Sonar(19_000)).use { frames ->
-            frames.listen(context, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
+            frames.listen(openModel, record, ::now) { _, pcm, _ -> received += requireNotNull(pcm) }
             repeat(26) { frames.feed(first, it * 40L) }
             readings.discardInterval()
             frames.feed(first, 1040)

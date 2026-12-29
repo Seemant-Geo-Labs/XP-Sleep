@@ -1,7 +1,7 @@
 package com.seemantgeolabs.xpsleep.sensors
 
-import android.content.Context
 import com.seemantgeolabs.xpsleep.audio.Downsample
+import com.seemantgeolabs.xpsleep.audio.SoundModel
 import com.seemantgeolabs.xpsleep.audio.SoundWindow
 import com.seemantgeolabs.xpsleep.core.Event
 import com.seemantgeolabs.xpsleep.core.Preferences
@@ -25,9 +25,9 @@ internal class AcousticFrames(
 
     fun stopSonar() { sonar = null }
 
-    fun listen(context: Context, prefs: Preferences, time: () -> Long, event: SoundDetection) {
+    fun listen(openModel: () -> SoundModel, prefs: Preferences, time: () -> Long, event: SoundDetection) {
         check(sounds == null)
-        sounds = SoundWindow(context, prefs.clips, { detection, pcm ->
+        sounds = SoundWindow(openModel, prefs.clips, { detection, pcm ->
             if (revision === window.acousticRevision) event(detection, pcm, revision) else pcm?.fill(0)
         }, { db, snoring, status -> window.noise(db, snoring, revision, status) }, prefs.soundDetection, time)
     }

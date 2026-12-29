@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.*
 import android.os.Process
 import android.os.SystemClock
+import com.seemantgeolabs.xpsleep.audio.SoundClassifier
 import com.seemantgeolabs.xpsleep.core.*
 import java.io.Closeable
 import kotlin.concurrent.thread
@@ -104,7 +105,7 @@ internal class Microphone(
         val sonar = if (permitted && rate == Sonar.RATE) startProbe() else null
         if (sonar == null && !prefs.noise) return
         AcousticFrames(window, rate, sonar).use { frames ->
-            if (prefs.noise) frames.listen(context, prefs, time, event)
+            if (prefs.noise) frames.listen({ SoundClassifier(context) }, prefs, time, event)
             process(input, frames)
         }
     }

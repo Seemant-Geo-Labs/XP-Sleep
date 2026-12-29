@@ -110,7 +110,7 @@ class PlatformTest {
         for (record in listOf(false, true)) {
             val detections = mutableListOf<Pair<Event, ShortArray?>>()
             val levels = mutableListOf<Int>()
-            SoundWindow(context, record, { event, pcm -> detections += event to pcm },
+            SoundWindow({ SoundClassifier(context) }, record, { event, pcm -> detections += event to pcm },
                 { value, _, status ->
                     assertEquals("Listening", status)
                     levels += requireNotNull(value)
@@ -132,7 +132,7 @@ class PlatformTest {
         val events = mutableListOf<Event>()
         val levels = mutableListOf<Int>()
         val messages = mutableListOf<String>()
-        SoundWindow(context, true, { event, clip -> events += event; assertNull(clip) },
+        SoundWindow({ SoundClassifier(context) }, true, { event, clip -> events += event; assertNull(clip) },
             { level, snoring, status ->
                 level?.let(levels::add)
                 assertNull(snoring)

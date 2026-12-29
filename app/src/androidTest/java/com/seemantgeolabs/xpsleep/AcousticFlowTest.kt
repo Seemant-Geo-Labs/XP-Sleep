@@ -176,7 +176,7 @@ class AcousticFlowTest : TrackingFixture() {
     @Test fun silenceFaintInputAndAnAudibleSignalProduceDistinctMeasurements() {
         val messages = mutableListOf<String>()
         val levels = mutableListOf<Pair<Int, Boolean?>>()
-        SoundWindow(context, true, { _, _ -> fail("No event at this level") }, { db, snoring, status ->
+        SoundWindow({ SoundClassifier(context) }, true, { _, _ -> fail("No event at this level") }, { db, snoring, status ->
             if (db == null) {
                 assertNull(snoring)
                 assertEquals(silent, status)

@@ -8,8 +8,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
 
+/** A model borrows one PCM window for the duration of the call. */
+internal interface SoundModel : Closeable {
+    fun classify(pcm: ShortArray, settings: SoundSettings = SoundSettings()): Pair<EventType, Int>?
+}
+
 /** YAMNet's fixed, 975 ms, mono 16 kHz input. No network or remote inference. */
-class SoundClassifier(context: Context) : Closeable {
+internal class SoundClassifier(context: Context) : SoundModel {
     companion object {
         const val SIZE = 15_600
         private val zeros = ByteArray(SIZE * 4)
@@ -32,7 +37,7 @@ class SoundClassifier(context: Context) : Closeable {
         }
     }
 
-    fun classify(pcm: ShortArray, settings: SoundSettings = SoundSettings()): Pair<EventType, Int>? {
+    override fun classify(pcm: ShortArray, settings: SoundSettings): Pair<EventType, Int>? {
         require(pcm.size == SIZE)
         try {
             for (s in pcm) input.putFloat(s / 32768f)
@@ -82,15 +87,15 @@ class Downsample {
 }
 
 /** Retains at most two seconds before a detection and four seconds after it. */
-class SoundWindow(
-    context: Context,
+internal class SoundWindow(
+    openModel: () -> SoundModel,
     private val record: Boolean,
     private val detection: (Event, ShortArray?) -> Unit,
     private val measurement: (db: Int?, snoring: Boolean?, status: String) -> Unit,
     private val settings: SoundSettings = SoundSettings(),
     private val time: () -> Long = ::now,
 ) : Closeable {
-    private var classifier = if (settings.hasRecognition) runCatching { SoundClassifier(context) }.getOrNull() else null
+    private var classifier = if (settings.hasRecognition) runCatching(openModel).getOrNull() else null
     private val analysis = ShortArray(SoundClassifier.SIZE)
     private var offset = 0
     private val before = ShortArray(if (record) 32_000 else 0)
