@@ -88,9 +88,15 @@ python quality/preview.py
 
 The check uses Android Build Tools 35.0.0 by default. Use `--build-tools PATH` for another installed version that supports `zipalign -P 16`. It verifies the signature, package, Android versions, alarm permissions, optional hardware, privacy settings, bundled model and licenses. It checks 16 KiB alignment in the APK and in each native library.
 
-The check reads the merged manifest in the APK. The alarm activity, service and receiver must be private and available before the first unlock. The alarm receiver must handle both boot broadcasts, app updates, clock and time zone changes, and changes to exact alarm access. Check actual delivery after a restart and an update on your phone.
+The check reads the merged manifest in the APK. The alarm activity, service and receiver must be private and available before the first unlock. The alarm receiver must handle both boot broadcasts, app updates, clock and time zone changes, and changes to exact alarm access. The checker also verifies the foreground service types and permissions for alarms, screen-off tracking, audio and Bluetooth. Check actual delivery after a restart and an update on your phone.
 
-The command prints two SHA-256 digests. The **APK** digest identifies that exact file. The **certificate** digest identifies the signing key. To check an update, pass `--certificate HEX` with the certificate digest from your trusted previous build. A locally signed preview verifies with its own key; check the source of the file before installing it.
+The command prints the version, version code and two SHA-256 digests. The **APK** digest identifies that exact file. The **certificate** digest identifies the signing key. A locally signed preview verifies with its own key; check the source of the file before installing it.
+
+To check a downloaded update, replace `APK_HEX` with the 64-character digest for the new file and `CERT_HEX` with the certificate digest from your trusted previous build. A new build usually has a different APK digest. The signing key must stay the same for an in-place update.
+
+```sh
+python quality/preview.py --apk app-preview.apk --sha256 APK_HEX --certificate CERT_HEX
+```
 
 ## Virtual Bluetooth devices
 
@@ -106,6 +112,12 @@ The script installs the APKs and runs six cases in sequence. Use `--profile` wit
 The strap and combined band send 60 bpm with alternating beat intervals that round to 20 ms RMSSD. Every Pulse Oximeter service sends 79 bpm and 97% oxygen. This deliberate disagreement catches accidental pulse averaging. Test both services on the same band and on a strap and oximeter connected at the same time. Only the standalone oximeter should supply 79 bpm.
 
 The band reports 83% battery, the strap 61% and the oximeter 12%. The contact case omits the Battery Service, alternates six seconds of usable beats with six seconds of reported contact loss and keeps transmitting oxygen. A single rejected packet follows every valid heart reading. `BeatContinuityTest` checks gaps within packets, between packets and across connections.
+
+## Replay public sensor recordings
+
+The [wrist-pulse replay](pulse-replay.md) compares the estimator with independently scored sleep and wake times. It documents how often pulse alone missed time awake in these recordings.
+
+The [mattress-cover replay](motion-replay.md) checks how repeated spikes affect movement estimates. The study used sensors sewn into a mattress cover. Both experiments run locally on the JVM and leave the app’s sensor settings unchanged.
 
 ## Check sonar on a phone
 
@@ -134,7 +146,7 @@ python -m radon cc quality -s
 For the Android project:
 
 ```sh
-java -jar detekt-cli-1.23.8-all.jar --input app/src --config quality/detekt.yml
+java -jar detekt-cli-1.23.8-all.jar --input app/src,quality/replay --config quality/detekt.yml
 java -cp detekt-cli-1.23.8-all.jar quality/KotlinMetrics.java
 ./gradlew :app:mutationTest
 python quality/metrics.py mutations
@@ -146,10 +158,4 @@ PIT runs the JVM tests against the app classes; it cannot run Android instrument
 
 ## Phone checks before relying on the app
 
-1. Set an alarm for a few minutes ahead. Check lock-screen visibility, audio, vibration, snooze, dismissal, a follow-up check and an ignored alarm. Repeat after reboot, in battery saver and with Do Not Disturb configured as you normally use it.
-2. Test phone motion on the mattress. Repeat with the phone on a stable bedside surface for sonar. Compare frequencies with permission from everyone nearby. Check weak or missing signals and verify that the report leaves those readings blank.
-3. Use your own supported BLE sensor. Check disconnection, reconnection and readings after the phone screen turns off. Confirm which services and beat intervals your device actually transmits.
-4. Track overnight while charging and on battery. Record charge loss, unmeasured periods, interruptions, alarm timing and whether the device becomes warm. Keep an independent alarm.
-5. Make an encrypted backup, restore it on a second disposable device, and compare entries, settings, alarms and recordings. Compare a sample of Sleep as Android imports against the source app, including travel and daylight saving dates.
-
-Emulator results establish software behavior for the tested image. A real phone is needed to assess overnight battery use, audio reception, sensor placement, NFC, manufacturer restrictions and clock behavior on that device.
+Use the [phone checklist and trial log](phone-trial.md). Keep an independent alarm. Emulator results establish software behavior for the tested image. A real phone is needed to assess overnight battery use, audio reception, sensor placement, NFC, manufacturer restrictions and clock behavior on that device.

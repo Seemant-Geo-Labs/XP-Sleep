@@ -8,7 +8,7 @@ XP-Sleep tracks sleep, rings alarms and keeps a private journal on Android 8.0 o
 
 1. Install `app-preview.apk` from a trusted build. Android may ask you to allow installation from the app you used to open the file. You can turn that permission off afterward.
 2. Open **Alarms → Alarm check**. Allow notifications, exact alarms and full-screen alarms when Android offers those controls. Check alarm volume, Do Not Disturb and battery restrictions.
-3. Schedule the one-minute test, lock the phone and check that you can hear or feel the alarm and dismiss it. Repeat after changing phone settings, restarting or updating the app.
+3. Schedule the one-minute test, lock the phone and check that you can hear or feel the alarm and dismiss it. Repeat after changing phone settings, restarting or updating the app. Use the [phone checklist](quality/phone-trial.md) before an overnight trial.
 4. Set a wake-up time in **Alarms** or use **Sleep goal alarm** when you go to bed. Changing your bedtime or goal in Settings alone leaves your alarms unchanged.
 
 The `preview` build uses code and resource shrinking and a local Android debug signing key. Android requires the same signing key for in-place updates. **Export a full backup before uninstalling, switching signing keys or changing phones.** Uninstalling deletes the private journal. Use a private release signing key for distribution.
@@ -24,6 +24,8 @@ Use the **Search** icon on a main tab or in Settings to find a control, an alarm
 - **Timer only:** Log the interval without sensors and confirm how much you slept afterward. The timer preserves your sensor choices for later. Smart wake-up requires measured activity.
 
 Use **Add oximeter** after selecting a heart strap to read oxygen from a second device. Only the primary sensor supplies pulse and HRV. Forgetting it leaves the oximeter in oxygen-only mode. To use an oximeter for both pulse and oxygen, select it as your primary sensor instead. A combined device’s Heart Rate service takes priority over its oximeter pulse. Device names and addresses stay out of journal entries. Full backups include those settings.
+
+**Pulse alone often misses time awake.** In a [replay of 31 public wrist-pulse recordings](quality/pulse-replay.md), XP-Sleep counted 2,095 of 2,149 measured half-minutes labeled awake as rest. This can inflate sleep time and scores. Use phone motion too if the phone is on your mattress. For a predictable wake-up time, turn off smart wake-up and **Wait for rest**.
 
 **Check the fit before bed.** The sensor test and live readings show battery levels when the accessory provides them. XP-Sleep flags 15% or less as low. Two consecutive reports of lost skin contact clear the live pulse and HRV. Oxygen can continue independently. HRV uses runs of at least three consecutive beat intervals. Missing or invalid intervals, loss of contact, disconnections and gaps of five seconds or longer break a run. The journal keeps valid differences from both sides of a break.
 
@@ -98,6 +100,8 @@ When several alarms are due, the lock screen shows how many are waiting. Dismiss
 
 **Journal** lists entries by their actual wake date. Open a report to inspect the timeline, interruptions, sensor coverage, alarm responses and notes. You can correct estimates, split or merge compatible recordings, exclude an entry from trends and review overlaps. A gap means XP-Sleep lacks a reading. If a session is interrupted, open **Sleep** to review the saved checkpoint.
 
+If pulse was the only usable activity signal for part of your estimated sleep, the report tells you how much time that covers. Look for **pulse only** in the sensor timeline. Use **Edit timeline** to correct periods when you remember being awake. The warning counts only the time XP-Sleep still estimates automatically.
+
 **Edit times, notes and tags** uses the time zone saved with the entry. When the clock moves back, **First** and **Second** show both occurrences of a repeated time with their UTC offsets. Changing the minute keeps the original offset when possible. If the clock skipped the time you choose, review the suggested adjustment before saving. Check the duration before trimming: trimming permanently removes readings and clips outside the new times.
 
 If tracking stopped and the automatic finish time has passed, **Save at time limit** keeps the full interval. Missing readings stay blank. **Save to last checkpoint**, when available, ends the entry at the last saved reading, marker or scheduled pause end. Neither option restarts the sensors.
@@ -111,6 +115,8 @@ In a report, open **Sensor readings → Compare readings** to inspect two signal
 Zoom into 15 minutes or an hour for a closer look. The marks at the top of the chart show event times. Use the event arrows to check the readings at a marker, sound or alarm. A pause or gap shows no reading. Ranges and medians still describe the full session.
 
 Use **Export timeline (CSV)** in a report to analyze one night in a spreadsheet. `offset_ms` counts milliseconds from the start and `duration_ms` gives the interval length. `GAP` rows mark time without a recorded interval. `INTERVAL` rows preserve pauses, changes to activity estimates and sparse readings. Imported stage intervals appear separately. Dates, local times with UTC offsets and event types are optional. The file omits notes, dreams, tags, ratings, identifiers and audio. This unencrypted analysis file cannot restore a journal entry.
+
+For a tracked session, the [local timeline checker](quality/phone-trial.md#check-a-timeline-on-your-computer) counts intervals with readings, finds the longest stretch without each signal and compares an alarm marker with a fixed countdown. You can run it on a computer without uploading the CSV.
 
 XP-Sleep keeps partial readings on the chart. For activity estimates it requires motion or pulse to cover at least half the interval, or clear echoes in at least 80% of expected and received sonar frames. The last motion or clear echo must be less than four seconds old and the last pulse less than 15 seconds old for XP-Sleep to use that signal. Each signal qualifies separately. These rules limit the effect of short bursts and dropouts. They cannot establish whether someone slept.
 
@@ -184,7 +190,7 @@ Some files show REM starting during a Deep interval and both ending together. XP
 
 During a repeated clock hour, XP-Sleep uses the record ID to distinguish the two possible start times when it agrees with the recorded local time. If the ID is missing, XP-Sleep checks the end time and duration. When neither resolves the ambiguity, it uses the first occurrence. XP-Sleep uses `Hours` for the recording duration and falls back to the time interval if needed. Sleep time stays within that interval.
 
-Some exports show only the minute a recording ended. XP-Sleep uses a stop event in that minute to recover the seconds, including for short trials. It can also use the end of a paired sleep stage or tracking gap. A precise end time in the file takes priority. If a noise row ends early, the remaining intervals have no noise reading.
+Some exports show only the minute a recording ended. XP-Sleep uses a stop event in that minute to recover the seconds, including for short trials. It can also use the end of a paired sleep stage or tracking gap. During a clock rollback, those markers can identify which occurrence of the minute ended the recording. A precise end time in the file takes priority. If a noise row ends early, the remaining intervals have no noise reading.
 
 Sleep as Android uses [LenAdjust for awake minutes](https://forum.urbandroid.org/t/is-it-possible-to-include-wake-in-the-sleep-export-zip/15679/2), including settling and pauses. XP-Sleep follows the [documented examples](https://sleepdiary.github.io/core/src/SleepAsAndroid/): `-12` deducts 12 minutes, `-1` deducts one minute and `-1.0` marks a manual record. It applies a negative whole-minute adjustment only when it fits the recording. If `Hours` and both timestamps are available, the durations must differ by less than a minute. Other values stay in the report for reference. Review the adjustment count before importing and compare a few nights with the original app. Keep the original export.
 

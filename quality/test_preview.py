@@ -19,11 +19,13 @@ import preview
 SIGNER = ("Verified using v2 scheme (APK Signature Scheme v2): true\n"
           f"Signer #1 certificate SHA-256 digest: {'ab' * 32}\n")
 BADGING = "\n".join([
-    "package: name='com.seemantgeolabs.xpsleep'",
+    "package: name='com.seemantgeolabs.xpsleep' versionCode='2' versionName='0.1.1' compileSdkVersion='36'",
     "launchable-activity: name='com.seemantgeolabs.xpsleep.MainActivity'",
     "minSdkVersion:'26'", "targetSdkVersion:'36'",
     *(f"uses-feature-not-required: name='android.hardware.{item}'" for item in preview.OPTIONAL),
     *(f"uses-permission: name='android.permission.{item}'" for item in preview.ALARM),
+    *(f"uses-permission: name='android.permission.FOREGROUND_SERVICE_{item}'"
+      for item in ("MICROPHONE", "CONNECTED_DEVICE", "SPECIAL_USE")),
 ])
 FLAGS = "\n".join(f"android:{name}(0x01010000)=false"
                   for name in ("allowBackup", "extractNativeLibs", "fullBackupContent", "usesCleartextTraffic"))
@@ -34,15 +36,20 @@ ACTIONS = ("android.intent.action.LOCKED_BOOT_COMPLETED", "android.intent.action
 
 
 def component(kind: str, name: str) -> str:
+    mask = "      A: android:foregroundServiceType(0x01010599)=0x00000402\n" if name == "AlarmService" else ""
     return (f"    E: {kind} (line=120)\n"
             f'      A: android:name(0x01010003)="{preview.PACKAGE}.alarms.{name}"\n'
             "      A: android:exported(0x01010010)=false\n"
-            "      A: android:directBootAware(0x01010505)=true\n")
+            "      A: android:directBootAware(0x01010505)=true\n" + mask)
 
 
 FILTER = "        E: intent-filter (line=121)\n" + "".join(
     f'          E: action (line=122)\n            A: android:name(0x01010003)="{action}"\n' for action in ACTIONS)
-MANIFEST = FLAGS + "\n" + "".join(component(kind, name) for kind, name in COMPONENTS.items()) + FILTER
+TRACKING = ('    E: service (line=95)\n'
+            f'      A: android:name(0x01010003)="{preview.PACKAGE}.tracking.TrackingService"\n'
+            '      A: android:exported(0x01010010)=false\n'
+            '      A: android:foregroundServiceType(0x01010599)=0x40000092\n')
+MANIFEST = FLAGS + "\n" + TRACKING + "".join(component(kind, name) for kind, name in COMPONENTS.items()) + FILTER
 
 
 def library(wide: bool, alignment: int = 16384, address: int = 16384, kind: int = 1) -> bytes:
@@ -90,6 +97,35 @@ class MetadataTest(TestCase):
                         block.replace("android:directBootAware", "android:other"),
                         block + block, block + "      A: android:enabled(0x0101000e)=false\n"):
                 self.assertRaisesRegex(ValueError, name, preview.check_manifest, BADGING, MANIFEST.replace(block, bad))
+
+    def test_both_services_need_their_own_foreground_modes(self) -> None:
+        alarm = "0x00000402"
+        tracking = "0x40000092"
+        for name, value, flags in [
+                ("AlarmService", alarm, (2, 1024)),
+                ("TrackingService", tracking, (2, 16, 128, 0x40000000)),
+        ]:
+            for flag in flags:
+                missing = hex(int(value, 16) ^ flag)
+                bad = MANIFEST.replace(value, missing)
+                self.assertRaisesRegex(ValueError, name, preview.check_manifest, BADGING, bad)
+            self.assertRaisesRegex(ValueError, name, preview.check_manifest, BADGING, MANIFEST.replace(value, ""))
+        for bad in ("", TRACKING * 2, TRACKING.replace("=false", "=true"),
+                    TRACKING.replace("E: service", "E: activity"),
+                    TRACKING.replace("android:exported", "android:enabled")):
+            self.assertRaisesRegex(ValueError, "TrackingService", preview.check_manifest, BADGING,
+                                   MANIFEST.replace(TRACKING, bad))
+        for permission in ("MICROPHONE", "CONNECTED_DEVICE", "SPECIAL_USE"):
+            missing_permission = BADGING.replace("FOREGROUND_SERVICE_" + permission, "OTHER")
+            self.assertRaisesRegex(ValueError, permission, preview.check_manifest, missing_permission, MANIFEST)
+
+    def test_reports_the_version_of_the_apk_supplied_to_the_checker(self) -> None:
+        self.assertEqual("0.1.1 (code 2)", preview.version(BADGING))
+        old = BADGING.replace("Code='2'", "Code='1'").replace("0.1.1", "0.1.0")
+        self.assertEqual("0.1.0 (code 1)", preview.version(old))
+        for bad in ("", BADGING + "\n" + BADGING, BADGING.replace("Code='2'", "Code='0'"), BADGING.replace("0.1.1", ""),
+                    BADGING.replace("versionCode", "compileSdkVersion"), BADGING.replace("0.1.1", "0\n1")):
+            self.assertRaisesRegex(ValueError, "version", preview.version, bad)
 
     def test_clock_and_reboot_signals_must_reach_the_alarm_receiver_itself(self) -> None:
         another = component("receiver", "OtherReceiver") + FILTER
@@ -160,7 +196,8 @@ class PackageTest(TestCase):
         self.assertRaisesRegex(ValueError, "duplicate", preview.check_contents, self.apk, self.assets)
 
     def test_cli_uses_the_requested_tools_signer_and_apk(self) -> None:
-        args = ["preview.py", "--apk", str(self.apk), "--build-tools", str(self.root), "--certificate", "AB" * 32]
+        args = ["preview.py", "--apk", str(self.apk), "--build-tools", str(self.root), "--certificate", "AB" * 32,
+                "--sha256", preview.apk_id(self.apk).upper()]
         with (patch.object(sys, "argv", args), patch.dict(os.environ, JAVA_HOME="jdk"),
               patch.object(preview, "ASSETS", self.assets), redirect_stdout(io.StringIO()) as output,
               patch("subprocess.check_output", side_effect=[SIGNER, BADGING, MANIFEST]) as inspect,
@@ -173,6 +210,13 @@ class PackageTest(TestCase):
         self.assertTrue(align.call_args.kwargs["check"])
         self.assertIn(preview.apk_id(self.apk), output.getvalue())
         self.assertIn("ab" * 32, output.getvalue())
+        self.assertIn("0.1.1 (code 2)", output.getvalue())
+
+    def test_an_unexpected_apk_is_rejected_before_build_tools_run(self) -> None:
+        with patch("subprocess.check_output") as inspect:
+            for digest in ("", "aa" * 32, preview.apk_id(self.apk)[:-1]):
+                self.assertRaisesRegex(ValueError, "APK SHA-256", preview.verify, self.apk, self.root, None, digest)
+            inspect.assert_not_called()
 
     def test_fails_closed_when_the_key_or_apk_changes_or_an_sdk_tool_fails(self) -> None:
         with patch.dict(os.environ, JAVA_HOME=""), patch("subprocess.check_output", return_value=SIGNER) as inspect:
